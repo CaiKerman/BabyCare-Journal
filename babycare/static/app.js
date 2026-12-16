@@ -92,12 +92,13 @@ function render(){
 function metric(label,value,sub,feature=false){return el("section",{class:"card"+(feature?" feature":"")},el("h3",{},label),el("div",{class:"big-value"},value),sub?small(sub):null)}
 function amount(v){return v.known_ml===null?"暂无量":v.known_ml+" mL"}
 function milkSub(v){return v.count?v.count+" 次 · 未知量 "+v.unknown_count+" 次":"暂无喂养记录"}
-function summary(d){
- return el("div",{class:"summary-grid"},metric(d.date===d.today?"今日喂养":"当日喂养",amount(d.milk),milkSub(d.milk),true),
- metric(d.date===d.today?"今日睡眠":"当日睡眠",mins(d.sleep.minutes),d.sleep.open_count?"睡眠中 · 暂计至现在":d.sleep.count+" 个有时长记录",true),
- metric("尿布",d.diaper.count?d.diaper.count+" 次":"暂无",d.diaper.count?"尿 "+d.diaper.urine+" · 便 "+d.diaper.stool:"无记录不等于零"),
+function summary(d,part="all"){
+ const primary=[metric(d.date===d.today?"今日喂养":"当日喂养",amount(d.milk),milkSub(d.milk),part==="all"),
+ metric(d.date===d.today?"今日睡眠":"当日睡眠",mins(d.sleep.minutes),d.sleep.open_count?"睡眠中 · 暂计至现在":d.sleep.count+" 个有时长记录",part==="all")];
+ const secondary=[metric("尿布",d.diaper.count?d.diaper.count+" 次":"暂无",d.diaper.count?"尿 "+d.diaper.urine+" · 便 "+d.diaper.stool:"无记录不等于零"),
  metric("户外",mins(d.outdoor.minutes),d.outdoor.open_count?"外出中 · 暂计至现在":"实际配对时长"),
- metric("辅食",d.solid_count?d.solid_count+" 次":"暂无","实际记录"),metric("饮水",amount(d.water),d.water.count?d.water.count+" 次 · 未知量 "+d.water.unknown_count:"暂无记录"));
+ metric("辅食",d.solid_count?d.solid_count+" 次":"暂无","实际记录"),metric("饮水",amount(d.water),d.water.count?d.water.count+" 次 · 未知量 "+d.water.unknown_count:"暂无记录")];
+ return el("div",{class:"summary-grid"+(part==="primary"?" primary-metrics":"")},...(part==="primary"?primary:part==="secondary"?secondary:[...primary,...secondary]));
 }
 function home(){
  const d=state.dash;if(!d)return card("等待服务器状态…");
@@ -105,9 +106,9 @@ function home(){
  const status=el("section",{class:"card status-card"},el("div",{class:"status-line"},el("div",{},el("div",{class:"status-label"},"日常照护 · "+d.today),el("strong",{},sleepLabel),small(d.sleep_state.since?"自 "+dateLabel(d.sleep_state.since)+" · "+mins(Math.max(0,(Date.now()-Date.parse(d.sleep_state.since))/60000)):"尚无睡/醒记录")),el("div",{},small(d.age_months+" 月龄"))),
  el("div",{class:"data-row"},small("距上次喂奶"),el("strong",{},d.last_milk?since(d.last_milk.occurred_at):"暂无记录")),el("div",{class:"data-row"},small("距上次入睡"),el("strong",{},d.last_sleep?since(d.last_sleep.occurred_at):"暂无记录")),
  writable()?row(button(sleep==="active"?"醒来了":"睡着了",()=>quick(sleep==="active"?"sleep_end":"sleep_start"),"primary grow",!!state.pending||state.stale||state.busy),sleep==="unknown"?button("已醒来",()=>quick("sleep_end"),"",!!state.pending||state.stale||state.busy):null):null,
- small("生病模式与自动提醒将在 M2 开发；当前健康状态未接入。"));
+ small("健康状态与提醒尚未接入（M2）。"));
  const actions=state.me.preferences.actions.filter(a=>a!=="sleep").map(a=>actionButton(a,d));
- return el("div",{},status,section("今日概览",summary(d)),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,
+ return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,section("其他记录概览",summary(d,"secondary")),
  section("最近记录",card(d.recent.length?d.recent.slice(0,5).map(e=>entry(e,false)):small("今天尚无记录"),button("查看日记",()=>go("journal"),"full"))));
 }
 function actionButton(a,d){

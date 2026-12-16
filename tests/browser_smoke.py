@@ -40,6 +40,7 @@ def run():
                 def no_overflow():
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"horizontal overflow"
                 no_overflow()
+                assert page.get_by_role("button",name="喂奶",exact=False).bounding_box()["y"]+48<=844, "feeding action below phone first screen"
                 page.get_by_role("button",name="喂奶",exact=False).click()
                 expect(page.get_by_role("heading",name="记录 · 喂奶")).to_be_visible()
                 page.get_by_role("button",name="150 mL",exact=True).click()
@@ -97,6 +98,8 @@ def run():
                 sizes=page.locator("dialog").evaluate("""e => {const b=e.getBoundingClientRect(); return {width:e.clientWidth,scroll:e.scrollWidth,offenders:[...e.querySelectorAll('input,select,textarea,button')].filter(x=>x.getClientRects().length && (x.getBoundingClientRect().right>b.right+1 || x.getBoundingClientRect().left<b.left-1)).map(x=>({tag:x.tagName,type:x.type,text:x.textContent,width:x.getBoundingClientRect().width}))}}""")
                 if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"].replace(".png","-narrow-dialog.png"),full_page=True)
                 assert sizes["scroll"] <= sizes["width"]+1 and not sizes["offenders"],sizes
+                save=page.get_by_role("button",name="保存记录").bounding_box()
+                assert save and save["y"]>=0 and save["y"]+save["height"]<=720,save
                 page.get_by_role("button",name="关闭",exact=True).click()
                 page.set_viewport_size({"width":390,"height":844})
                 if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"],full_page=True)

@@ -15,4 +15,4 @@
 - 回滚：停止该分支程序，保留私有备份及 schema v1 DB，切回原代码；M0 没有运行时，不可将已有 DB 当可删除测试数据。开发/test 使用临时合成 DB 与独立目录，永不提交真实资料。
 
 ## 设备矩阵
-M1 优先 Android/iOS 手机浏览器和 Windows 桌面。自动 Chromium 390/320px/1280px 冒烟测试已编写；当前执行环境缺少 Chromium 二进制，外部浏览器无法访问本地端口，待 CI 跑通或用户本机执行。真机触控、添加到桌面、iOS Safari/Android Chrome、麦克风/前台播放/通知权限、锁屏及方言仍须记录设备、版本和结果。后续功能（M2/M4）未开发时不得称验证通过。
+M1 优先 Android/iOS 手机浏览器和 Windows 桌面。自动 Chromium 390/320px/1280px 冒烟测试在 GitHub Actions [联测记录](https://github.com/CaiKerman/BabyCare-Journal/actions/runs/49749436074) 已通过核心流程、无横向溢出及 JS 错误（代码版本 9856aae，后续微调以 PR 最新 CI 为准）。真机触控、添加到桌面、iOS Safari/Android Chrome、麦克风/前台播放/通知权限、锁屏及方言仍须记录设备、版本和结果。后续功能（M2/M4）未开发时不得称验证通过。
