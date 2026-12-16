@@ -52,6 +52,13 @@ python -m tests.browser_smoke
 - AI Linux 隔离环境，Python 3.12.16、Node.js 24.24.0：工作流 YAML 解析通过，确认只含手动触发且保留两组测试；Python 编译、JS 语法、前端时间辅助测试及 15 项 Python 测试均通过。
 - 浏览器冒烟：尝试本地执行，但环境缺少可运行的 Chromium；未完成本轮复测。历史联测不代替当前版本复测；真机验收仍待完成。本次不主动触发 GitHub Actions。
 
+## 2026-12-16 Windows 启动修复（依赖镜像 HTTP 403）
+
+- 基线 `05040bdf69e28ebc8522d5e8b34dcc1e079a61b5`。仅改动启动脚本、依赖安装助手、说明及其测试；运行依赖版本、业务代码、数据库 schema 和工作流均不变。
+- Windows 启动仍使用 Python 3.12；离线检查既有依赖，缺失时先继承本机配置，安装失败时使用独立 pip 子进程临时回退官方 PyPI，保留 TLS 校验，不修改全局设置或家庭数据。
+- AI Linux 隔离环境 Python 3.12.16：`python -m unittest discover -s tests -v` 20/20 通过（5 项新增安装测试，含模拟配置源失败、回退成功/失败、已装依赖不联网、错误 Python 版本，以及 15 项 M1 原测试）；`python -m compileall -q babycare scripts`、`node --check babycare/static/app.js`、`node tests/frontend_time.test.cjs` 通过。实际 `python scripts/install_runtime.py` 已装依赖离线路径通过；实际 pip 配置隔离检查通过。
+- `CHROMIUM_EXECUTABLE=/usr/bin/chromium python -m tests.browser_smoke` 尝试失败：系统启动脚本指向缺失的 Chromium 二进制，未执行浏览器用例。真实 Windows 3.12 首次下载安装（含用户网络到官方 PyPI 的访问）及手机验收待用户确认；不触发 Actions，不声称真实镜像已恢复。
+
 ## M1 手动验收步骤（使用独立合成家庭）
 1. 初始化、登录，检查正常日常首页无数据提示且健康状态未接入；窄屏无需横滚。
 2. 连续记录睡/醒、瓶喂、亲喂未知量、尿布、辅食、饮水、外出/回家、洗澡；首页与日记条目核对。

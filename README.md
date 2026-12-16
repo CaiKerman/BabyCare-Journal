@@ -13,15 +13,18 @@
 
 ## 本地启动（M1）
 
-Windows 10/11 及 Linux，需要 Python 3.12。初次使用先创建独立家庭和管理员，密码在终端交互输入，不通过命令行参数传递。测试请仅使用合成资料。Windows 可直接运行 `run_windows.bat`（自动准备虚拟环境，先选 1 创建，随后启动；已有家庭选 2）。
+Windows 10/11 及 Linux，需要 Python 3.12。初次使用先创建独立家庭和管理员，密码在终端交互输入，不通过命令行参数传递。测试请仅使用合成资料。Windows 可直接运行 `run_windows.bat`（使用 `py -3.12` 准备虚拟环境，先选 1 创建，随后启动；已有家庭选 2）。多个 Python 版本可共存；已有 `.venv` 须为 3.12，如误用了其他版本，请先关闭程序、将 `.venv` 重命名后重试，不要删除 `data`。
+
+启动先离线检查依赖是否齐全，无须每次联网；如缺少依赖，先使用本机 pip 配置，下载失败（例如镜像返回 HTTP 403）时自动改用官方 PyPI 重试。备用源只在当前安装子进程使用，不修改全局 pip 配置，不禁用 HTTPS 验证。两次都失败时检查网络/代理能否访问 `pypi.org` 和 `files.pythonhosted.org`。
 
 手动启动：
 
 ```sh
-python -m venv .venv
+# Windows: py -3.12 -m venv .venv
+# Linux: python3.12 -m venv .venv
 # Windows: .venv\Scripts\activate
 # Linux: source .venv/bin/activate
-python -m pip install -r requirements.txt
+python scripts/install_runtime.py
 python -m babycare setup
 python -m babycare serve
 ```
