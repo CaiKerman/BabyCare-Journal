@@ -24,11 +24,14 @@
 | VaccineRuleSet | jurisdiction, official/nonprogram source, version/effective date, source URL, checked_at, verified status, product-specific eligibility/dose/interval reference |
 | VaccineCandidate / Appointment | dose reference, recommended window/status, scheduled_at nullable, clinic, rule version, admin approval; separate actual record |
 | VaccineAdministration | actual date/time, dose, ingredient/product, manufacturer/batch if available, clinic, outcome/notes, record evidence confirmed, links |
-| HealthObservation | event_id, measured value/unit or symptom type/text, onset/time, notes, severity descriptive only |
+| IllnessEpisode | episode_id, household_id, child_id, start_at, end_at nullable, display_label nullable, status(active/recovered), created/revised_by, revision; status and actual recovery require authorized confirmation, not inferred diagnosis |
+| HealthObservation | event_id, episode_id nullable, measured numerical value/unit or symptom type/text, measured_at/onset/time, optional method/site, optional status change, notes, severity descriptive only; repeated values are independent events with revision and actor |
+| MedicalEncounter | encounter_id, child_id, episode_id nullable, visited_at, institution/department optional, clinician-recorded diagnosis text (optional, distinction from lay notes), clinician instructions optional, followup_at nullable, actor/revision; multiple encounters per episode, routine checkup or unrelated encounters may remain independent |
+| MedicalDocument | document_id, household_id, child_id, encounter_id, episode_id derived/consistent, doc_type (medical_record/lab_report/exam/prescription/other), document_date nullable, description nullable, actor, revision, linked_attachment_ids; later-issued results can append to existing encounter |
 | MedicationPlan | clinician/admin-provided identity, dose, schedule, active state; administration is separate event; no generated changes |
 | HealthMode | type(normal/unwell/post_vaccine/travel), start/end, scope, reason, approved_by |
 | Growth / Checkup | time, measured parameter+unit, optional clinician notes/references, checkup appointment/completion, growth chart source version |
-| Attachment | owner scope, media type, storage key, size, retention policy; OCR candidates staged; never anonymous URL |
+| Attachment | attachment_id, household_id, child_id, linked_entity_type/id, media type, original filename sanitized, private storage key, thumbnail key optional, checksum, size, upload status, created_by/at, retention policy, deleted_at; OCR candidates staged only when authorized; no anonymous URL or public bucket |
 | EnvironmentalSnapshot | configured location, provider, observation time, retrieved_at, freshness, data values & missing/alerts |
 | ReminderRule | type, recipients, local schedule or event trigger, enabled, quiet policy, lead offset, version |
 | ReminderJob | rule_version, child_id, anchor (event/appointment/meal period), due UTC, unique dedup key, state, expiry, generation, attempts, cancellation reason |
@@ -45,4 +48,5 @@ Event payload minimal common types: sleep_start, sleep_end, soothe_start, diffic
 - 使用 client-generated idempotency key，家庭范围唯一；服务端事务校验 membership、类型及修订版本。重复重试返回原结果；两个不同真实事件不能因近似时间自动去重。识别疑似重复需人工确认。补剂按 plan_id + period uniqueness 防双人竞争；本地待同步不代表对方已知。
 - 编辑/撤销保留旧版本与修改人；拒绝 stale revision，显示冲突并让管理员合并/纠正；不无声覆盖。离线队列有本地状态（待发送/同步/冲突/失败），重连重放；删除/修订后重新归算指标和未来提醒，过期任务不回放。
 - 多设备使用同步增量游标/轮询或推送，后端权威；缓存不得越权。服务端定时任务对同一 rule+anchor+generation+recipient/channel 去重。管理员变更规则形成版本，历史保留原证据。
+- 病程为事件分组，不覆盖实际发生时间；症状、独立体温测量、用药、就医与附件可按权限归属、调整或留空；不能自动合并多个病程。报告按所选病程/时间范围列出原始测量、测量方式（如知）、症状变化及就医记录；遗漏和未知保持显式。图片上传以附件 ID/幂等上传会话识别重试，校验完整性后提交引用；待同步/失败不等同已保存，附件权限沿用家庭+儿童+就医记录检查。删除/修订保留必要审计，支持选择性报告导出；原始医疗材料与导出需私有备份和授权访问。不得将照片内容、医疗编号等写入日志。
 - 外部资料/模型输出只存候选和最少必要元数据，医疗来源版本可追溯；备份与导出不泄露其他家庭，真实数据禁止进入 Git/CI。

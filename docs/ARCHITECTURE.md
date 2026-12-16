@@ -25,8 +25,9 @@
 | Food | 食物档案、观察、限制、已发布菜单、餐准备 | catalog + approved meal plan → menu/prep state | R05,R13–R15 |
 | Weather | 地区配置、天气与环境缓存、过期/风险标识 | city/provider → timestamped environmental snapshot | R16 |
 | Vaccine | 版本化规则、接种史、预约、证件OCR候选 | location+age+history+official rule → candidate schedule | R17–R18 |
-| Health | 体温/症状/医嘱/特殊状态、紧急卡、成长体检 | records → read-only health context + tasks | R19–R20,R23 |
-| Analytics | 可靠区间统计、时间分布、关联、报告与导出 | ledger + coverage → metrics/plots/reports | R21–R22 |
+| Health | 病程生命周期与归属、独立测温和症状时序、就医档案/医疗附件关系、医嘱/特殊状态、紧急卡、成长体检 | events + episodes + encounters + attachment references → health timeline/context + tasks | R19–R20,R23,R27–R28 |
+| PrivateMedia | 家庭授权的医疗照片/其他媒体上传、文件校验、存储、缩略图预览/下载、上传恢复、备份与清理 | authenticated upload + entity reference → private attachment id/status; no public URLs | R20,R25,R28 |
+| Analytics | 可靠区间统计、时间分布、关联、病程体温时序及就医报告与选择性附件导出 | ledger + coverage + authorized clinical records → metrics/plots/reports | R21–R22,R27–R28 |
 | Reminder | 唯一可信调度、计划/事件触发、去重、取消重排、通知路由 | rule + versioned trigger → persisted job/attempt/ack | R11–R12,R14–R18,R24 |
 | Admin & Ops | 配置、密钥管理、备份、可观测性、数据恢复 | admin policy → versioned config / audit | R25–R26 |
 
@@ -35,7 +36,7 @@
 ## 技术选型方向（暂定）
 - 移动端响应式 PWA，HTML/CSS/JS/TypeScript；具体 UI 框架由 M1 ADR 确认。Service Worker 离线缓存应用壳及本地队列，设备撤销访问后清理敏感缓存；不得在共享设备长期残留完整健康档案。
 - 后端建议 Python (FastAPI) 或等效轻量框架，关系数据库（单家庭可优先 SQLite WAL，验证多写者和可靠备份；增长时评估 PostgreSQL）；持久任务与业务事务/幂等配合，不只在浏览器中 setTimeout。
-- 服务端集成接口：/auth、/households、/children、/events、/sync、/plans、/sleep/predictions、/sleep/recommendations、/food、/menus、/supplements、/vaccines、/health、/reminders、/weather、/analytics、/exports；最终 HTTP 路由及 schema M1/Mx 确定。均按家庭授权、版本校验和输入验证；禁止将实际隐私写在 URL/query 日志。
+- 服务端集成接口：/auth、/households、/children、/events、/sync、/plans、/sleep/predictions、/sleep/recommendations、/food、/menus、/supplements、/vaccines、/health、/health/episodes、/health/encounters、/attachments、/reminders、/weather、/analytics、/exports；最终 HTTP 路由及 schema M1/Mx 确定。均按家庭授权、版本校验和输入验证；禁止将实际隐私写在 URL/query 日志。
 - 事件修改/审批应通过事务保存记录及 outbox，再由调度和统计消费者更新；后台重启恢复 jobs，任务采用 at-least-once 处理与业务幂等。
 - ASR/LLM/TTS/search/weather 抽象接口，管理员配置供应商、超时、预算、降级；API key 仅服务端 secret，离线开发用 mock。LLM 只能输出候选结构，不能自行调用写入/诊疗动作。
 - 目标：中国大陆家庭常用Android/iOS浏览器；M1 实测 PWA、录音权限、前台语音、后台推送、锁屏通知、方言。若后台自动语音不可行，明确限制，用系统通知；需要原生端时单独决策，不承诺锁屏自动播报。
