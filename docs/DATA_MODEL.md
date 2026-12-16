@@ -29,7 +29,7 @@
 | MedicalEncounter | encounter_id, child_id, episode_id nullable, visited_at, institution/department optional, clinician-recorded diagnosis text (optional, distinction from lay notes), clinician instructions optional, followup_at nullable, actor/revision; multiple encounters per episode, routine checkup or unrelated encounters may remain independent |
 | MedicalDocument | document_id, household_id, child_id, encounter_id, episode_id derived/consistent, doc_type (medical_record/lab_report/exam/prescription/other), document_date nullable, description nullable, actor, revision, linked_attachment_ids; later-issued results can append to existing encounter |
 | MedicationPlan | clinician/admin-provided identity, dose, schedule, active state; administration is separate event; no generated changes |
-| HealthMode | type(normal/unwell/post_vaccine/travel), start/end, scope, reason, approved_by |
+| HealthMode | child_id, type(normal/unwell/post_vaccine/travel), start/end, scope, reason, approved_by, revision; 独立的经授权特殊状态，不为每个病程重复创建 unwell 实体 |
 | Growth / Checkup | time, measured parameter+unit, optional clinician notes/references, checkup appointment/completion, growth chart source version |
 | Attachment | attachment_id, household_id, child_id, linked_entity_type/id, media type, original filename sanitized, private storage key, thumbnail key optional, checksum, size, upload status, created_by/at, retention policy, deleted_at; OCR candidates staged only when authorized; no anonymous URL or public bucket |
 | EnvironmentalSnapshot | configured location, provider, observation time, retrieved_at, freshness, data values & missing/alerts |
@@ -40,6 +40,13 @@
 | Audit / Outbox | actor/action/resource/revision/time, reason without unnecessary content; transactionally persisted domain change |
 
 Event payload minimal common types: sleep_start, sleep_end, soothe_start, difficulty, milk_feed(amount_ml nullable, prepared_ml optional, kind, duration optional), water, solid_feed(ingredient ids, quantities nullable, eaten estimate), diaper(urine/stool/both, optional shape/color), outdoor_start/end, bath, supplement_taken, medication_taken, temperature, symptom, vaccine_administered, growth, checkup, milestone, note. Actual events distinct from planned/estimated states.
+
+## 首页情境派生契约（R02/R23/R27）
+
+- 当前有效时间使用统一的服务器时间及用户所在家庭时区展示；按 child_id 和家庭授权查询。当前病程为已确认 `status=active`、`start_at <= now` 且未结束的 IllnessEpisode；进行中记录的 `end_at` 为空，已恢复记录必须有获授权者确认的实际结束时间。独立不适状态为经授权开启的 `HealthMode.type=unwell`、已开始且尚未由获授权者确认结束的记录（不因预估结束时间自动失效）。普通/接种后/旅行不得覆盖当前生病模式。
+- 派生 `home_mode = illness` 当且仅当存在任一当前病程或有效独立不适状态，否则 `daily`；无法取得有效状态时标记 unknown/stale，不用空响应代替正常。首页快照包含派生模式、当前病程 ID 列表与独立不适来源、状态 revision/生成时间、同步状态以及授权范围内的健康/喂养摘要。模式不是额外持久化的个人 UI 开关，不独立修改，不双写病程与 HealthMode，不由体温阈值/症状推断。
+- 创建、明确结束/恢复、重新开启、撤销/修订影响状态的记录均经鉴权和版本/幂等校验；提交后发布状态变化并重算首页与未来有效提醒。结束最后一个病程但存在有效独立不适状态时继续 `illness`，明确显示剩余来源；结束最后来源后回到 `daily`，保留已结束历史。历史已恢复病程补记、不影响当前状态的编辑不触发模式切换，跨午夜不重置。
+- 各终端按同一权威快照更新；离线可以基于最后有效快照和本地待同步操作暂显对应布局，必须标记待同步/过期，冲突拒绝静默覆盖；重连按确认状态纠正。喂养、睡眠、排泄及健康事件沿用同一事件账本和统计契约，不因布局切换重建记录或改变日期/实际值。个人快捷配置保持独立，生病布局优先级不持久改写它。
 
 ## 时间、同步及统计一致性
 - 日期/计划/每周六20点使用家庭 IANA 时区计算，储存 UTC 时间和原始时区；本地日界线计算日报。时间戳使用明确时区；相对语音以采集时间为基准，模糊日期需确认。年龄由本地出生日期和当前本地日期计算，月龄按日历月，不以30天硬除。
