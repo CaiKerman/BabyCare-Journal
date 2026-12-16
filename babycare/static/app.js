@@ -49,7 +49,7 @@ function role(){return state.me.user.role}
 function writable(){return role()!=="viewer"}
 function canEdit(e){return role()==="admin"||(role()==="caregiver"&&state.me.user.edit_own&&e.actor_id===state.me.user.id)}
 function applyTheme(){document.body.classList.toggle("night",Boolean(state.me?.preferences.night_theme))}
-function clearPrivate(){state.me=null;state.dash=null;state.rows=[];state.pending=null;state.members=[];state.history=null;state.day=null;state.stale=false;clearTimeout(toastTimer);toast.hidden=true;toast.replaceChildren();if(dialog.open)dialog.close();editor.replaceChildren();}
+function clearPrivate(){renderSequence++;state.busy=false;state.me=null;state.dash=null;state.rows=[];state.pending=null;state.members=[];state.history=null;state.day=null;state.page="home";state.filter="";state.showDeleted=false;state.stale=false;clearTimeout(toastTimer);toast.hidden=true;toast.replaceChildren();if(dialog.open)dialog.close();editor.replaceChildren();}
 function failAuth(e){if(e.status!==401)return false;clearPrivate();login();return true;}
 function login(message=""){
  document.title="宝宝成长日记";document.body.classList.remove("night");
