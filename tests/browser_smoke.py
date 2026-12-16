@@ -1,6 +1,8 @@
 """Opt-in Chromium smoke test with synthetic household; no real device/notification claims."""
 import os
 from pathlib import Path
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import socket
 import subprocess
 import sys
@@ -15,7 +17,8 @@ from babycare.db import Store,create_household
 def run():
     with tempfile.TemporaryDirectory() as tmp:
         db=Path(tmp)/"smoke.sqlite3"
-        create_household(Store(db),"合成测试家庭","Asia/Shanghai","宝宝","2020-01-01","tester","synthetic-password","测试家长")
+        birth=(datetime.now(ZoneInfo("Asia/Shanghai")).date()-timedelta(days=240)).isoformat()
+        create_household(Store(db),"合成测试家庭","Asia/Shanghai","宝宝",birth,"tester","synthetic-password","测试家长")
         with socket.socket() as s:
             s.bind(("127.0.0.1",0));port=s.getsockname()[1]
         base=f"http://127.0.0.1:{port}"
@@ -56,9 +59,27 @@ def run():
                 page.get_by_role("button",name="尿布",exact=False).click()
                 page.get_by_role("button",name="都有",exact=True).click()
                 expect(page.get_by_text("已保存 · 尿布")).to_be_visible()
+                page.get_by_role("button",name="饮水",exact=False).click()
+                page.get_by_role("button",name="30 mL",exact=True).click()
+                page.get_by_role("button",name="保存记录").click()
+                expect(page.get_by_text("已保存 · 饮水")).to_be_visible()
+                page.get_by_role("button",name="辅食",exact=False).click()
+                page.get_by_role("button",name="米糊",exact=True).click()
+                page.get_by_role("button",name="保存记录").click()
+                expect(page.get_by_text("已保存 · 辅食")).to_be_visible()
+                page.get_by_role("button",name="外出",exact=False).click()
+                page.get_by_role("button",name="保存记录").click()
+                expect(page.get_by_text("已保存 · 外出")).to_be_visible()
+                time.sleep(1.1)
+                page.get_by_role("button",name="回家",exact=False).click()
+                expect(page.get_by_text("已保存 · 回家")).to_be_visible()
+                page.get_by_role("button",name="哄睡",exact=False).click()
+                expect(page.get_by_text("已保存 · 开始哄睡")).to_be_visible()
                 page.get_by_role("navigation").get_by_role("button",name="日记",exact=False).click()
                 expect(page.get_by_role("heading",name="时间轴")).to_be_visible()
                 expect(page.get_by_text("配方奶 · 150 mL",exact=True)).to_be_visible()
+                expect(page.get_by_text("米糊 · 量未知 · 未知",exact=True)).to_be_visible()
+                expect(page.locator("article").filter(has_text="饮水").get_by_text("30 mL",exact=True)).to_be_visible()
                 entry=page.locator("article").filter(has_text="配方奶 · 150 mL")
                 entry.get_by_role("button",name="编辑").click()
                 page.get_by_role("button",name="120 mL",exact=True).click()
@@ -104,6 +125,10 @@ def run():
                 page.set_viewport_size({"width":390,"height":844})
                 if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"],full_page=True)
                 page.set_viewport_size({"width":1280,"height":800});no_overflow()
+                page.get_by_role("navigation").get_by_role("button",name="管理",exact=False).click()
+                page.get_by_role("button",name="退出登录").click()
+                expect(page.get_by_role("button",name="登录",exact=True)).to_be_visible()
+                expect(page.locator("#editor-content")).to_be_empty()
                 assert not errors,errors
                 context.close();browser.close()
                 print("Chromium: 390px/320px phone + 1280px desktop, login, recording, diary edit, error retry, undo/restore, preferences, no JS errors/overflow: PASS.")
