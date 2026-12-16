@@ -49,7 +49,8 @@ function role(){return state.me.user.role}
 function writable(){return role()!=="viewer"}
 function canEdit(e){return role()==="admin"||(role()==="caregiver"&&state.me.user.edit_own&&e.actor_id===state.me.user.id)}
 function applyTheme(){document.body.classList.toggle("night",Boolean(state.me?.preferences.night_theme))}
-function failAuth(e){if(e.status!==401)return false;state.me=null;state.dash=null;state.rows=[];state.pending=null;state.members=[];if(dialog.open)dialog.close();login();return true;}
+function clearPrivate(){state.me=null;state.dash=null;state.rows=[];state.pending=null;state.members=[];state.history=null;state.day=null;state.stale=false;clearTimeout(toastTimer);toast.hidden=true;toast.replaceChildren();if(dialog.open)dialog.close();editor.replaceChildren();}
+function failAuth(e){if(e.status!==401)return false;clearPrivate();login();return true;}
 function login(message=""){
  document.title="宝宝成长日记";document.body.classList.remove("night");
  const user=input("text","",{autocomplete:"username",required:true,placeholder:"管理员或照料者用户名"});
@@ -226,7 +227,7 @@ function admin(){
   controls.unshift(card(el("h2",{},"家庭与宝宝"),el("form",{on:{submit:async e=>{e.preventDefault();try{await api("/profile","PUT",{version:m.household.version,household_name:h.value,child_name:c.value,birth_date:b.value,timezone:z.value,weather_location:w.value,night_start:ns.value,night_end:ne.value});notify("已更新家庭配置");refresh();}catch(x){if(!failAuth(x))pe.textContent=x.message;}}}},field("家庭名称",h),field("宝宝显示名",c),field("出生日期",b),field("时区（IANA）",z),field("天气地区（M4 使用）",w),field("夜间窗口开始",ns),field("夜间窗口结束",ne),pe,el("button",{type:"submit",class:"primary full"},"保存家庭配置"))));
   controls.push(card(el("h2",{},"家庭成员"),...state.members.map(member=>memberRow(member)),button("添加成员",addMember,"primary full")));
  }
- controls.push(card(el("h2",{},"服务状态"),small("当前 M1：核心记录；提醒、离线同步队列、病程、天气与 AI 尚未接入。"),button("退出登录",async()=>{if(state.pending){notify("请先处理未确认的记录。");return;}try{await api("/logout","POST",{});state.me=null;state.dash=null;state.rows=[];state.members=[];login();}catch(e){if(!failAuth(e))notify(e.message);}},"full")));
+ controls.push(card(el("h2",{},"服务状态"),small("当前 M1：核心记录；提醒、离线同步队列、病程、天气与 AI 尚未接入。"),button("退出登录",async()=>{if(state.pending){notify("请先处理未确认的记录。");return;}try{await api("/logout","POST",{});clearPrivate();login();}catch(e){if(!failAuth(e))notify(e.message);}},"full")));
  return el("div",{class:"stack"},...controls);
 }
 function memberRow(m){
@@ -240,6 +241,7 @@ function addMember(){
  editor.replaceChildren(dialogHeader("添加家庭成员"),f);dialog.showModal();
 }
 dialog.addEventListener("cancel",e=>{if(state.pending)e.preventDefault();});
+dialog.addEventListener("close",()=>{if(!dialog.open)editor.replaceChildren();});
 window.addEventListener("beforeunload",e=>{if(state.pending){e.preventDefault();e.returnValue="";}});
 window.addEventListener("offline",()=>{if(state.me){state.stale=true;notify("已断网；当前数据可能过期。");render();}});
 window.addEventListener("online",()=>{if(state.me&&!state.pending&&!dialog.open)refresh();});
