@@ -1,0 +1,105 @@
+"""Opt-in Chromium smoke test with synthetic household; no real device/notification claims."""
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.request import urlopen
+from playwright.sync_api import sync_playwright, expect
+
+# Run with 'python -m tests.browser_smoke' from the repo root.
+from babycare.db import Store,create_household
+
+def run():
+    with tempfile.TemporaryDirectory() as tmp:
+        db=Path(tmp)/"smoke.sqlite3"
+        create_household(Store(db),"合成测试家庭","Asia/Shanghai","宝宝","2020-01-01","tester","synthetic-password","测试家长")
+        with socket.socket() as s:
+            s.bind(("127.0.0.1",0));port=s.getsockname()[1]
+        base=f"http://127.0.0.1:{port}"
+        process=subprocess.Popen([sys.executable,"-m","babycare","--db",str(db),"serve","--port",str(port)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        try:
+            for _ in range(100):
+                try:
+                    with urlopen(base+"/api/health",timeout=1) as r:
+                        if r.status==200:break
+                except OSError:time.sleep(.05)
+            else:raise RuntimeError("server not ready")
+            with sync_playwright() as p:
+                launch={"headless":True}
+                if os.getenv("CHROMIUM_EXECUTABLE"):launch["executable_path"]=os.environ["CHROMIUM_EXECUTABLE"]
+                browser=p.chromium.launch(**launch)
+                context=browser.new_context(viewport={"width":390,"height":844},device_scale_factor=1,is_mobile=True,has_touch=True)
+                page=context.new_page();errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
+                page.goto(base);page.get_by_label("用户名").fill("tester");page.get_by_label("密码").fill("synthetic-password")
+                page.get_by_role("button",name="登录",exact=True).click()
+                expect(page.get_by_role("heading",name="宝宝的成长日记")).to_be_visible()
+                expect(page.get_by_role("button",name="喂奶",exact=False)).to_be_enabled()
+                def no_overflow():
+                    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"horizontal overflow"
+                no_overflow()
+                page.get_by_role("button",name="喂奶",exact=False).click()
+                expect(page.get_by_role("heading",name="记录 · 喂奶")).to_be_visible()
+                page.get_by_role("button",name="150 mL",exact=True).click()
+                page.get_by_role("button",name="保存记录").click()
+                expect(page.get_by_text("已保存 · 喂奶")).to_be_visible()
+                expect(page.get_by_text("150 mL",exact=True)).to_be_visible()
+                page.get_by_role("button",name="睡着了").click()
+                expect(page.get_by_text("睡眠中",exact=True)).to_be_visible()
+                # Pairing requires distinct times; wait until real clock advances to next second.
+                time.sleep(1.1)
+                page.get_by_role("button",name="醒来了").click()
+                expect(page.get_by_text("清醒中",exact=True)).to_be_visible()
+                page.get_by_role("button",name="尿布",exact=False).click()
+                page.get_by_role("button",name="都有",exact=True).click()
+                expect(page.get_by_text("已保存 · 尿布")).to_be_visible()
+                page.get_by_role("navigation").get_by_role("button",name="日记",exact=False).click()
+                expect(page.get_by_role("heading",name="时间轴")).to_be_visible()
+                expect(page.get_by_text("配方奶 · 150 mL",exact=True)).to_be_visible()
+                entry=page.locator("article").filter(has_text="配方奶 · 150 mL")
+                entry.get_by_role("button",name="编辑").click()
+                page.get_by_role("button",name="120 mL",exact=True).click()
+                page.get_by_role("button",name="保存记录").click()
+                expect(page.get_by_text("配方奶 · 120 mL",exact=True)).to_be_visible()
+                page.get_by_role("navigation").get_by_role("button",name="首页",exact=False).click()
+                expect(page.get_by_text("120 mL",exact=True)).to_be_visible()
+                # Saved request status unknown: abort and retry using unchanged client key.
+                page.route("**/api/events",lambda route:route.abort() if route.request.method=="POST" else route.continue_())
+                page.get_by_role("button",name="洗澡",exact=False).click()
+                expect(page.get_by_text("有一条记录保存结果未确认。")).to_be_visible()
+                page.unroute("**/api/events")
+                page.get_by_role("button",name="重试",exact=True).click()
+                expect(page.get_by_text("已保存 · 洗澡")).to_be_visible()
+                expect(page.get_by_text("有一条记录保存结果未确认。")).not_to_be_visible()
+                # Undo and restore from ledger.
+                page.locator("#toast").get_by_role("button",name="撤销").click()
+                expect(page.get_by_text("已删除",exact=True)).to_be_visible()
+                page.locator("#toast").get_by_role("button",name="恢复").click()
+                expect(page.get_by_text("已恢复",exact=True)).to_be_visible()
+                page.get_by_role("navigation").get_by_role("button",name="管理",exact=False).click()
+                expect(page.get_by_role("heading",name="个人记录偏好")).to_be_visible()
+                page.get_by_label("低亮度夜间模式").check()
+                page.get_by_role("button",name="保存个人偏好").click()
+                expect(page.locator("body")).to_have_class("night")
+                page.get_by_label("低亮度夜间模式").uncheck()
+                page.get_by_role("button",name="保存个人偏好").click()
+                expect(page.locator("body")).not_to_have_class("night")
+                page.get_by_role("navigation").get_by_role("button",name="首页",exact=False).click()
+                expect(page.get_by_text("120 mL",exact=True)).to_be_visible()
+                page.set_viewport_size({"width":320,"height":720});no_overflow()
+                page.get_by_role("button",name="喂奶",exact=False).click()
+                no_overflow();assert page.locator("dialog").evaluate("e => e.scrollWidth <= e.clientWidth+1")
+                page.get_by_role("button",name="关闭",exact=True).click()
+                page.set_viewport_size({"width":390,"height":844})
+                if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"],full_page=True)
+                page.set_viewport_size({"width":1280,"height":800});no_overflow()
+                assert not errors,errors
+                context.close();browser.close()
+                print("Chromium: 390px/320px phone + 1280px desktop, login, recording, diary edit, error retry, undo/restore, preferences, no JS errors/overflow: PASS.")
+        finally:
+            process.terminate()
+            try:process.wait(5)
+            except subprocess.TimeoutExpired:process.kill()
+if __name__=="__main__":run()
