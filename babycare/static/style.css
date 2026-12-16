@@ -5,3 +5,18 @@ h1,h2,h3,p{margin:0}h1{font-size:1.55rem;line-height:1.2;overflow-wrap:anywhere}
 dialog{border:1px solid var(--line);background:var(--surface);color:var(--text);width:min(calc(100% - 20px),560px);max-height:92dvh;padding:18px;border-radius:22px;box-shadow:0 12px 60px #0003;overflow:auto}dialog::backdrop{background:#16262485}dialog .dialog-header{display:flex;justify-content:space-between;align-items:center;gap:12px}dialog .dialog-header button{min-width:48px}.form-foot{display:flex;gap:8px;margin-top:18px}.form-foot button{flex:1}.toast{position:fixed;bottom:calc(76px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(92%,500px);z-index:10;background:var(--text);color:var(--bg);border-radius:16px;padding:12px;box-shadow:0 5px 20px #0002}#toast{position:fixed;bottom:calc(80px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(92%,500px);z-index:10;background:var(--text);color:var(--bg);padding:12px;border-radius:16px;display:flex;align-items:center;justify-content:space-between;gap:10px;box-shadow:0 5px 20px #0002}#toast button{background:var(--surface);color:var(--text);flex:none}
 @media(min-width:680px){.app{padding:28px 24px 110px}.summary-grid{grid-template-columns:repeat(4,minmax(0,1fr))}.summary-grid .feature{grid-column:span 2}.actions{grid-template-columns:repeat(3,minmax(0,1fr))}.top h1{font-size:1.8rem}}
 @media(max-width:360px){.app{padding:12px 10px 100px}.card{padding:12px}.big-value{font-size:1.55rem}.actions button{font-size:.98rem;gap:5px;padding:8px}.action-icon{width:31px;height:31px}.entry{grid-template-columns:49px minmax(0,1fr)}}
+/* Native date/time controls and intrinsic grid/flex sizing must not widen
+   the mobile dialog. Keep every field inside its available column. */
+input,select,textarea{min-width:0}
+dialog{max-width:calc(100vw - 20px);overflow-y:auto}
+dialog #editor-content,dialog form,dialog .dialog-header h2,dialog .field,dialog .form-foot button,dialog .options button{min-width:0;max-width:100%;overflow-wrap:anywhere}
+dialog .field{grid-template-columns:minmax(0,1fr)}
+dialog .field>input,dialog .field>select,dialog .field>textarea{width:100%;min-width:0;max-width:100%}
+dialog .row>*{min-width:0;max-width:100%}
+dialog input[type="datetime-local"]{min-width:0;max-width:100%;width:100%}
+@media(max-width:360px){
+  dialog{width:calc(100vw - 12px);max-width:calc(100vw - 12px);padding:12px}
+  dialog .options{gap:6px}
+  dialog .dialog-header h2{font-size:1.04rem}
+  dialog .form-foot button{padding-inline:6px}
+}

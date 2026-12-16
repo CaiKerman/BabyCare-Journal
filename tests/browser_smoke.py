@@ -92,7 +92,11 @@ def run():
                 expect(page.locator("#root .big-value").filter(has_text="120 mL")).to_be_visible()
                 page.set_viewport_size({"width":320,"height":720});no_overflow()
                 page.get_by_role("button",name="喂奶",exact=False).click()
-                no_overflow();assert page.locator("dialog").evaluate("e => e.scrollWidth <= e.clientWidth+1")
+                expect(page.locator("dialog")).to_be_visible()
+                no_overflow()
+                sizes=page.locator("dialog").evaluate("""e => {const b=e.getBoundingClientRect(); return {width:e.clientWidth,scroll:e.scrollWidth,offenders:[...e.querySelectorAll('input,select,textarea,button')].filter(x=>x.getClientRects().length && (x.getBoundingClientRect().right>b.right+1 || x.getBoundingClientRect().left<b.left-1)).map(x=>({tag:x.tagName,type:x.type,text:x.textContent,width:x.getBoundingClientRect().width}))}}""")
+                if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"].replace(".png","-narrow-dialog.png"),full_page=True)
+                assert sizes["scroll"] <= sizes["width"]+1 and not sizes["offenders"],sizes
                 page.get_by_role("button",name="关闭",exact=True).click()
                 page.set_viewport_size({"width":390,"height":844})
                 if os.getenv("SMOKE_SCREENSHOT"):page.screenshot(path=os.environ["SMOKE_SCREENSHOT"],full_page=True)

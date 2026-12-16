@@ -36,5 +36,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: m1-synthetic-mobile-screenshot
-          path: ${{ runner.temp }}/m1-home.png
+          path: ${{ runner.temp }}/m1-home*.png
           if-no-files-found: error
