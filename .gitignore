@@ -1,0 +1,32 @@
+# Local secrets, runtime data and private media (never commit real childcare records)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.sqlite
+*.sqlite3
+*.db
+*.db-wal
+*.db-shm
+*.sqlite-wal
+*.sqlite-shm
+/data/
+/runtime/
+/uploads/
+/media/
+/backups/
+/exports/
+/secrets/
+/logs/
+*.log
+
+# Local tooling / dependencies
+.venv/
+__pycache__/
+.pytest_cache/
+node_modules/
+dist/
+build/
+coverage/
+.DS_Store
