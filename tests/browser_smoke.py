@@ -43,6 +43,15 @@ def run():
                 def no_overflow():
                     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth"),"horizontal overflow"
                 no_overflow()
+                presets=page.locator(".preset-buttons button")
+                assert presets.count()==6,presets.count()
+                assert [presets.nth(i).inner_text() for i in range(6)]==["10分钟前","20分钟前","30分钟前"]*2
+                page.locator(".preset-group").filter(has_text="睡着了").get_by_role("button",name="20分钟前",exact=True).click()
+                expect(page.get_by_text("已保存 · 入睡")).to_be_visible()
+                expect(page.get_by_text("睡眠中",exact=True)).to_be_visible()
+                page.get_by_role("button",name="醒来了",exact=True).click()
+                expect(page.get_by_text("清醒中",exact=True)).to_be_visible()
+                time.sleep(1.1)
                 assert page.get_by_role("button",name="喂奶",exact=False).bounding_box()["y"]+48<=844, "feeding action below phone first screen"
                 page.get_by_role("button",name="喂奶",exact=False).click()
                 expect(page.get_by_role("heading",name="记录 · 喂奶")).to_be_visible()
@@ -56,7 +65,7 @@ def run():
                 time.sleep(1.1)
                 page.get_by_role("button",name="醒来了").click()
                 expect(page.get_by_text("清醒中",exact=True)).to_be_visible()
-                page.get_by_role("button",name="粑粑",exact=False).click()
+                page.get_by_role("button",name="便便",exact=True).click()
                 expect(page.get_by_text("已保存 · 便便")).to_be_visible()
                 page.get_by_role("button",name="饮水",exact=False).click()
                 page.get_by_role("button",name="30 mL",exact=True).click()
@@ -75,6 +84,13 @@ def run():
                 expect(page.get_by_text("已保存 · 开始哄睡")).to_be_visible()
                 page.get_by_role("navigation").get_by_role("button",name="日记",exact=False).click()
                 expect(page.get_by_role("heading",name="全天时间轴")).to_be_visible()
+                page.get_by_role("button",name="补记",exact=True).click()
+                expect(page.get_by_role("heading",name="选择补记类型")).to_be_visible()
+                assert page.get_by_role("button",name="尿尿",exact=True).count()==0
+                page.get_by_role("button",name="便便",exact=True).click()
+                expect(page.get_by_text("只记录便便，无需填写颜色和性状。")).to_be_visible()
+                assert page.locator("#record-form select").count()==0
+                page.get_by_role("button",name="关闭",exact=True).click()
                 expect(page.get_by_text("配方奶 · 150 mL",exact=True)).to_be_visible()
                 expect(page.get_by_text("米糊 · 未知",exact=True)).to_be_visible()
                 expect(page.locator(".timeline-node").filter(has_text="饮水").get_by_text("30 mL",exact=True)).to_be_visible()

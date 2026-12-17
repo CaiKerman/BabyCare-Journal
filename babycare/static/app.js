@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s);
 const root=$("#root"), dialog=$("#editor"), editor=$("#editor-content"), toast=$("#toast");
 const names={sleep_start:"入睡",sleep_end:"醒来",soothe_start:"开始哄睡",difficulty:"困意 / 哄睡难度",milk_feed:"喂奶",water:"饮水",solid_feed:"辅食",diaper:"尿布",outdoor_start:"外出",outdoor_end:"回家",bath:"洗澡",activity:"活动",note:"备注"};
-const actionNames={sleep:"睡眠",milk_feed:"喂奶",stool:"粑粑",solid_feed:"辅食",water:"饮水",outdoor:"外出 / 回家",bath:"洗澡",soothe_start:"哄睡",difficulty:"困意 / 难度",activity:"活动",note:"备注"};
+const actionNames={sleep:"睡眠",milk_feed:"喂奶",stool:"便便",solid_feed:"辅食",water:"饮水",outdoor:"外出 / 回家",bath:"洗澡",soothe_start:"哄睡",difficulty:"困意 / 难度",activity:"活动",note:"备注"};
 const icons={sleep:"☾",milk_feed:"◉",stool:"◆",solid_feed:"♨",water:"♧",outdoor:"☀",bath:"≈",soothe_start:"☾",difficulty:"◷",activity:"✦",note:"≡"};
 const eventIcons={sleep_start:"☾",sleep_end:"☀",soothe_start:"☾",difficulty:"◷",milk_feed:"◉",water:"♧",solid_feed:"♨",diaper:"◆",outdoor_start:"☀",outdoor_end:"⌂",bath:"≈",activity:"✦",note:"≡"};
 const navs=[["home","⌂","首页"],["journal","▤","日记"],["stats","▥","统计"],["admin","⚙","管理"]];
@@ -122,7 +122,7 @@ function home(){
  const sleep=d.sleep_state.status,sleepLabel=sleep==="active"?"睡眠中":sleep==="inactive"?"清醒中":"睡眠状态未知";
  const status=el("section",{class:"card status-card"},el("div",{class:"status-line"},el("div",{},el("div",{class:"status-label"},"日常照护 · "+d.today),el("strong",{},sleepLabel),small(d.sleep_state.since?"自 "+dateLabel(d.sleep_state.since)+" · "+mins(Math.max(0,(Date.now()-Date.parse(d.sleep_state.since))/60000)):"尚无睡/醒记录")),el("div",{},small(d.age_months+" 月龄"))),
  el("div",{class:"data-row"},small("距上次喂奶"),el("strong",{},d.last_milk?since(d.last_milk.occurred_at):"暂无记录")),el("div",{class:"data-row"},small("距上次入睡"),el("strong",{},d.last_sleep?since(d.last_sleep.occurred_at):"暂无记录")),
- writable()?row(button(sleep==="active"?"醒来了":"睡着了",()=>quick(sleep==="active"?"sleep_end":"sleep_start"),"primary grow",!!state.pending||state.stale||state.busy),sleep==="unknown"?button("已醒来",()=>quick("sleep_end"),"",!!state.pending||state.stale||state.busy):null):null,
+ writable()?el("div",{class:"sleep-actions"},row(button(sleep==="active"?"醒来了":"睡着了",()=>quick(sleep==="active"?"sleep_end":"sleep_start"),"primary grow",!!state.pending||state.stale||state.busy),sleep==="unknown"?button("已醒来",()=>quick("sleep_end"),"",!!state.pending||state.stale||state.busy):null),el("div",{class:"sleep-presets"},[["睡着了","sleep_start"],["醒来了","sleep_end"]].map(([label,kind])=>el("div",{class:"preset-group"},small(label),el("div",{class:"preset-buttons"},...[10,20,30].map(m=>button(m+"分钟前",()=>quick(kind,null,false,m),"",!!state.pending||state.stale||state.busy))))))):null,
  small("健康状态与提醒尚未接入（M2）。"));
  const actions=state.me.preferences.actions.filter(a=>a!=="sleep"&&actionNames[a]).map(a=>actionButton(a,d));
  return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,section("其他记录概览",summary(d,"secondary")),
@@ -146,7 +146,7 @@ function formatEvent(e){
  if(k==="milk_feed"){label=({formula:"配方奶",expressed:"瓶喂母乳",breast:"亲喂",other:"其他"}[p.kind]||"")+" · "+(p.amount_ml==null?"量未知":p.amount_ml+" mL");if(p.prepared_ml!=null)label+=" · 冲泡 "+p.prepared_ml+" mL";if(p.duration_min!=null)label+=" · "+p.duration_min+" 分";}
  if(k==="water")label=p.amount_ml==null?"量未知":p.amount_ml+" mL";
  if(k==="solid_feed")label=(p.foods?.join("、")||"食材未填")+" · "+({all:"吃完",some:"部分",none:"未吃",unknown:"未知"}[p.eaten]);
- if(k==="diaper")label=({urine:"尿尿",stool:"便便",both:"尿尿＋便便"}[p.kind])+[p.shape,p.color].filter(Boolean).map(x=>" · "+x).join("");
+ if(k==="diaper")label=p.kind==="stool"?"":({urine:"尿尿",stool:"便便",both:"尿尿＋便便"}[p.kind])+[p.shape,p.color].filter(Boolean).map(x=>" · "+x).join("");
  if(["sleep_start","sleep_end"].includes(k))label=[({day:"小睡",night:"夜睡",unknown:"阶段未指定"}[p.kind]),p.nap_index?"第 "+p.nap_index+" 觉":null,p.night_wake?"夜醒":null].filter(Boolean).join(" · ");
  if(k==="difficulty")label="困意："+({yes:"有",no:"无",unknown:"未填"}[p.sleepy])+" · 难度："+({easy:"容易",moderate:"一般",hard:"困难",unknown:"未填"}[p.difficulty]);
  if(k==="activity")label=p.name;
@@ -159,7 +159,7 @@ function entry(e,edit=true){
 function dateControls(){const d=input("date",state.day||today(),{max:today(),min:state.me.child.birth_date,"aria-label":"查看日期"});d.addEventListener("change",()=>{if(d.value){state.day=d.value;refresh();}});return el("div",{class:"date-controls"},button("‹",()=>changeDay(-1),"",state.day<=state.me.child.birth_date),d,button("›",()=>changeDay(1),"",state.day>=today()));}
 function changeDay(n){const date=new Date((state.day||today())+"T12:00:00Z");date.setUTCDate(date.getUTCDate()+n);const d=date.toISOString().slice(0,10);if(d<=today()&&d>=state.me.child.birth_date){state.day=d;refresh();}}
 function journal(){
- const f=select([["","全部类型"],...Object.entries(names)],state.filter);f.setAttribute("aria-label","记录类型");f.addEventListener("change",()=>{state.filter=f.value;refresh();});
+ const f=select([["","全部类型"],...Object.entries(names).map(([k,v])=>k==="diaper"?["diaper","便便"]:[k,v])],state.filter);f.setAttribute("aria-label","记录类型");f.addEventListener("change",()=>{state.filter=f.value;refresh();});
  return el("div",{class:"stack"},card(dateControls(),row(f,writable()?button("补记",()=>chooseRecord(),"primary"):null,role()!=="viewer"?button(state.showDeleted?"隐藏删除":"显示删除",()=>{state.showDeleted=!state.showDeleted;refresh();}):null)),card(heading("全天时间轴",writable()?small("点击记录可修改"):null),state.history?.sleep?.continuation_ids?.length?small("睡眠从前一日延续，时间轴已从零点开始显示。"):null,state.history?.outdoor?.continuation_ids?.length?small("外出从前一日延续，时间轴已从零点开始显示。"):null,timeline()));
 }
 const HOUR_PX=44,NODE_H=58,DAY_MIN=1440;
@@ -219,8 +219,8 @@ function timeline(){
  return wrap;
 }
 function stats(){const d=state.history?.date===state.day?state.history:state.day===state.dash?.today?state.dash:null;return el("div",{class:"stack"},card(dateControls()),d?summary(d):card(small("等待所选日期数据…")),card(small("时长按家庭时区日界线分配；当前开放区间暂计至现在。缺失量不等于零。高级统计、趋势与睡眠学习将在 M3/M7 开发。")));}
-function chooseRecord(){editor.replaceChildren(el("div",{class:"dialog-header"},el("h2",{id:"dialog-title"},"选择补记类型"),button("关闭",()=>dialog.close())),el("div",{class:"actions"},...Object.entries(names).map(([k,v])=>button(v,()=>openEditor(k,null,true)))));if(!dialog.open)dialog.showModal();}
-function quick(kind,payload=null,confirmDuplicate=false){if(state.pending||state.busy)return;if(!payload)payload=["sleep_start","sleep_end"].includes(kind)?{kind:"unknown"}:{};const body={event_type:kind,occurred_at:isoAt(new Date()),occurred_timezone:tz(),payload,confirm_duplicate:confirmDuplicate,client_key:newKey(),source:"button"};sendRecord({path:"/events",method:"POST",body,kind},null);}
+function chooseRecord(){const types=Object.entries(names).flatMap(([k,v])=>k==="diaper"?[["stool","便便"]]:[[k,v]]);editor.replaceChildren(el("div",{class:"dialog-header"},el("h2",{id:"dialog-title"},"选择补记类型"),button("关闭",()=>dialog.close())),el("div",{class:"actions"},...types.map(([k,v])=>button(v,()=>openEditor(k,null,true)))));if(!dialog.open)dialog.showModal();}
+function quick(kind,payload=null,confirmDuplicate=false,minutesAgo=0){if(state.pending||state.busy)return;if(!payload)payload=["sleep_start","sleep_end"].includes(kind)?{kind:"unknown"}:{};const body={event_type:kind,occurred_at:isoAt(new Date(Date.now()-minutesAgo*60000)),occurred_timezone:tz(),payload,confirm_duplicate:confirmDuplicate,client_key:newKey(),source:"button"};sendRecord({path:"/events",method:"POST",body,kind},null);}
 function dialogHeader(t){return el("div",{class:"dialog-header"},el("h2",{id:"dialog-title"},t),button("关闭",()=>{if(state.pending)notify("请先处理未确认的记录");else dialog.close();}));}
 function openEditor(kind,event=null,backdate=false){
  if(state.pending||state.busy){notify("先处理未确认的记录或等待刷新。");return;}
@@ -248,11 +248,19 @@ function openEditor(kind,event=null,backdate=false){
    const extra=input("text","",{placeholder:"其他食材，可选"}),eaten=select([["unknown","未填写"],["all","吃完"],["some","吃了一部分"],["none","未吃"]],p.eaten||"unknown");
    fields.append(el("p",{},"常用食材（可多选）"),buttons,field("其他食材",extra),field("实际进食情况",eaten));payloadFn=()=>({foods:[...new Set([...foods,...extra.value.split(/[，,、]/).map(x=>x.trim()).filter(Boolean)])],eaten:eaten.value});
  }else if(kind==="diaper"){
-   const k=select([["urine","尿尿"],["stool","便便"],["both","都有"]],p.kind||"urine");
-   const shape=select([["","未记录"],["成形","成形"],["软便","软便"],["稀便","稀便"],["水样","水样"],...(p.shape&&!["成形","软便","稀便","水样"].includes(p.shape)?[[p.shape,p.shape]]:[])],p.shape||"");
-   const color=select([["","未记录"],["黄色","黄色"],["绿色","绿色"],["棕色","棕色"],["其他","其他"],...(p.color&&!["黄色","绿色","棕色","其他"].includes(p.color)?[[p.color,p.color]]:[])],p.color||"");
-   fields.append(el("p",{},"选择排泄类型"),makeOptionButtons(k,["urine","stool","both"],["尿尿","便便","都有"],()=>{if(!editing&&!backdate)document.getElementById("record-form").requestSubmit();}),field("类型",k),el("details",{},el("summary",{},"添加性状 / 颜色（可选）"),field("性状",shape),field("颜色",color)));
-   payloadFn=()=>({kind:k.value,shape:shape.value||null,color:color.value||null});
+   if(p.kind==="stool"){
+     fields.append(el("p",{},"只记录便便，无需填写颜色和性状。"));
+     payloadFn=()=>({kind:"stool"});
+   }else{
+     const k=select([["urine","尿尿"],["stool","便便"],["both","都有"]],p.kind||"urine");
+     const shape=select([["","未记录"],["成形","成形"],["软便","软便"],["稀便","稀便"],["水样","水样"],...(p.shape&&!["成形","软便","稀便","水样"].includes(p.shape)?[[p.shape,p.shape]]:[])],p.shape||"");
+     const color=select([["","未记录"],["黄色","黄色"],["绿色","绿色"],["棕色","棕色"],["其他","其他"],...(p.color&&!["黄色","绿色","棕色","其他"].includes(p.color)?[[p.color,p.color]]:[])],p.color||"");
+     fields.append(el("p",{},"选择排泄类型"),makeOptionButtons(k,["urine","stool","both"],["尿尿","便便","都有"],()=>{if(!editing&&!backdate)document.getElementById("record-form").requestSubmit();}),field("类型",k),el("details",{},el("summary",{},"添加性状 / 颜色（可选）"),field("性状",shape),field("颜色",color)));
+     payloadFn=()=>({kind:k.value,shape:shape.value||null,color:color.value||null});
+   }
+ }else if(kind==="stool"){
+   fields.append(el("p",{},"只记录便便，无需填写颜色和性状。"));
+   payloadFn=()=>({kind:"stool"});
  }else if(["sleep_start","sleep_end"].includes(kind)){
    const phase=select([["unknown","根据时间窗口参考"],["day","白天小睡"],["night","夜睡"]],p.kind||"unknown"),index=input("number",p.nap_index??"",{min:1,max:30,step:1}),night=el("input",{type:"checkbox",checked:p.night_wake});
    fields.append(field("睡眠阶段",phase),field("小睡序号（可选）",index),row(night,el("label",{on:{click:()=>night.click()}},"夜醒标记")));payloadFn=()=>({kind:phase.value,nap_index:getNum(index),night_wake:night.checked});
@@ -269,11 +277,11 @@ function openEditor(kind,event=null,backdate=false){
   const eventZone=event&&unchanged?event.occurred_timezone:tz();
   let at=unchanged?(event?isoAt(event.occurred_at,eventZone):!backdate?isoAt(captured):localToISO(when.value)):localToISO(when.value);
   const body={occurred_at:at,occurred_timezone:eventZone,payload,confirm_duplicate:confirmDuplicate};
-  if(event)body.revision=event.revision;else Object.assign(body,{event_type:kind,client_key:id,source:backdate?"manual":"button"});
+  if(event)body.revision=event.revision;else Object.assign(body,{event_type:kind==="stool"?"diaper":kind,client_key:id,source:backdate?"manual":"button"});
   const job={path:event?"/events/"+encodeURIComponent(event.id):"/events",method:event?"PUT":"POST",body,kind,editing:event};
   await sendRecord(job,{error,save,onDuplicate:()=>{confirmDuplicate=true;form.requestSubmit();}});
  }catch(ex){error.textContent=ex.message;}}}},fields,field("发生时间（"+tz()+"）",when),field(kind==="note"?"备注（必填）":"备注（可选）",note),error,deleteRow,el("div",{class:"form-foot"},button("取消",()=>{if(!state.pending)dialog.close();}),save));
- editor.replaceChildren(dialogHeader((editing?"修改":backdate?"补记":"记录")+" · "+names[kind]),form);if(!dialog.open)dialog.showModal();
+ editor.replaceChildren(dialogHeader((editing?"修改":backdate?"补记":"记录")+" · "+(editing?eventTitle(event):kind==="stool"?"便便":names[kind])),form);if(!dialog.open)dialog.showModal();
 }
 async function sendRecord(job,ui=null){
  if(state.busy)return;state.busy=true;if(ui)ui.save.disabled=true;

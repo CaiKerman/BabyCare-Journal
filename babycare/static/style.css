@@ -30,6 +30,12 @@ dialog .form-foot{position:sticky;bottom:-1px;z-index:1;background:var(--surface
 .account-row{display:grid;gap:6px;padding:12px 0;border-top:1px solid var(--line)}
 .account-row:first-of-type{border-top:0}
 .login-accounts{grid-template-columns:repeat(2,minmax(0,1fr));margin-bottom:2px}
+.sleep-actions{display:grid;gap:8px}
+.sleep-presets{display:grid;gap:7px;margin-top:2px}
+.preset-group{display:flex;align-items:center;gap:8px}
+.preset-group>small{flex:none;width:3.5em;color:var(--muted)}
+.preset-buttons{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;flex:1}
+.preset-buttons button{min-height:38px;padding:0 4px;font-size:.78rem}
 /* Whole-day timeline: a 24-hour axis placed in the household timezone. */
 .timeline-wrap{margin-top:4px}
 .timeline-legend{display:flex;gap:14px;flex-wrap:wrap;margin-bottom:12px;font-size:.85rem;color:var(--muted)}
