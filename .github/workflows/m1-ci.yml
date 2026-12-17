@@ -17,6 +17,7 @@ jobs:
       - run: python -m compileall -q babycare
       - run: node --check babycare/static/app.js
       - run: node tests/frontend_time.test.cjs
+      - run: node tests/frontend_queue.test.cjs
       - run: python -m unittest discover -s tests -v
   mobile-browser:
     runs-on: ubuntu-latest
