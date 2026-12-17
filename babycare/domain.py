@@ -9,7 +9,7 @@ EVENTS = {
  "milk_feed":"喂奶","water":"饮水","solid_feed":"辅食","diaper":"尿布",
  "outdoor_start":"外出","outdoor_end":"回家","bath":"洗澡","activity":"活动","note":"备注"
 }
-QUICK_ACTIONS = ["sleep","milk_feed","diaper","solid_feed","water","outdoor","bath","soothe_start","difficulty","activity","note"]
+QUICK_ACTIONS = ["sleep","milk_feed","stool","solid_feed","water","outdoor","soothe_start","difficulty","activity","note","bath"]
 DEFAULT_PREFS = {"actions":QUICK_ACTIONS[:8], "milk_amounts":[60,90,120,150,180,210],
                  "foods":["米糊","蔬菜泥","水果泥"], "night_start":"19:00","night_end":"07:00",
                  "night_theme":False}
@@ -68,14 +68,11 @@ def validate_payload(kind,payload):
     elif kind=="water":
         fields.add("amount_ml");out["amount_ml"]=num(p.get("amount_ml"),"饮水量",3000)
     elif kind=="solid_feed":
-        fields|={"foods","amount","unit","eaten"}
+        fields|={"foods","eaten"}
         foods=p.get("foods",[])
         if not isinstance(foods,list) or len(foods)>20:raise Invalid("食材列表无效")
         out.update(foods=[textval(x,"食材",60,True) for x in foods],
-                   amount=num(p.get("amount"),"实际量",3000),
-                   unit=choose(p.get("unit"),["g","ml","份",None],"单位"),
                    eaten=choose(p.get("eaten"),["all","some","none","unknown"],"进食情况","unknown"))
-        if out["amount"] is not None and out["unit"] is None:raise Invalid("填写实际量时需选单位")
     elif kind=="diaper":
         fields|={"kind","shape","color"}
         out.update(kind=choose(p.get("kind"),["urine","stool","both"],"排泄类型"),

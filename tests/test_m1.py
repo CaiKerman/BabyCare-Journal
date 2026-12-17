@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 from fastapi.testclient import TestClient
 
 from babycare.app import create_app
-from babycare.db import create_household
+from babycare.db import create_account, create_household
 from babycare.domain import (DEFAULT_PREFS, Invalid, age_months, derive_home_context, local_window, pair, projection,
                              validate_payload, validate_prefs)
 
@@ -19,16 +19,17 @@ class M1ApiTests(unittest.TestCase):
         self.tmp=tempfile.TemporaryDirectory()
         self.db=Path(self.tmp.name)/"synthetic.sqlite3"
         self.app=create_app(self.db)
-        create_household(self.app.state.store,"Synthetic household",TZ,"Synthetic child","2020-01-01","parent","synthetic-password","Parent")
-        create_household(self.app.state.store,"Other household",TZ,"Other child","2020-01-01","outsider","synthetic-password","Other")
+        household=create_household(self.app.state.store,"Synthetic household",TZ,"Synthetic child","2020-01-01","admin","123456","管理员")
+        create_account(self.app.state.store,household,"caregiver","654321","照料者","caregiver")
+        create_household(self.app.state.store,"Other household",TZ,"Other child","2020-01-01","outsider","123456","Other")
         self.client=TestClient(self.app)
-        self.headers=self.login(self.client,"parent")
+        self.headers=self.login(self.client,"admin")
         self.day=datetime.now(Z).date()-timedelta(days=1)
         self.key=0
     def tearDown(self):
         self.client.close();self.tmp.cleanup()
-    def login(self,c,name):
-        r=c.post("/api/login",json={"username":name,"password":"synthetic-password"});self.assertEqual(r.status_code,200,r.text)
+    def login(self,c,name,password="123456"):
+        r=c.post("/api/login",json={"username":name,"password":password});self.assertEqual(r.status_code,200,r.text)
         m=c.get("/api/me");self.assertEqual(m.status_code,200)
         self.assertIn("httponly",r.headers["set-cookie"].lower());self.assertIn("samesite=strict",r.headers["set-cookie"].lower())
         return {"X-CSRF-Token":m.json()["csrf"]}
@@ -38,9 +39,6 @@ class M1ApiTests(unittest.TestCase):
                     client_key=f"synthetic-test-key-{self.key:06}",**kwargs)
     def post(self,body,c=None,headers=None):
         return (c or self.client).post("/api/events",json=body,headers=headers or self.headers)
-    def member(self,user,role,edit_own=True):
-        r=self.client.post("/api/members",headers=self.headers,json={"username":user,"display_name":user,"password":"synthetic-password","role":role,"edit_own":edit_own})
-        self.assertEqual(r.status_code,201,r.text);return r.json()["id"]
     def dashboard(self,day=None):
         return self.client.get("/api/dashboard",params={"day":(day or self.day).isoformat()}).json()
     def test_auth_privacy_and_csrf(self):
@@ -55,22 +53,20 @@ class M1ApiTests(unittest.TestCase):
         self.assertEqual(outside.get("/api/events",params={"day":self.day.isoformat()}).json()["events"],[])
         self.assertEqual(outside.post("/api/events/"+e["id"]+"/delete",json={"revision":1},headers=oh).status_code,404)
         self.assertEqual(self.client.get("/api/me").headers["cache-control"],"no-store")
-    def test_member_roles_revocation(self):
-        caregiver=self.member("carer","caregiver");viewer=self.member("viewer","viewer")
-        c=TestClient(self.app);ch=self.login(c,"carer")
-        v=TestClient(self.app);vh=self.login(v,"viewer")
-        b=self.body("diaper",payload={"kind":"both"});e=self.post(b).json()["event"]
-        self.assertEqual(self.post(self.body("water",payload={"amount_ml":10}),v,vh).status_code,403)
+    def test_two_accounts_permissions_and_password_reset(self):
+        accounts=self.client.get("/api/members").json()
+        self.assertEqual([a["username"] for a in accounts],["admin","caregiver"])
+        caregiver=next(a["id"] for a in accounts if a["role"]=="caregiver")
+        c=TestClient(self.app);ch=self.login(c,"caregiver","654321")
         self.assertEqual(c.get("/api/members").status_code,403)
+        b=self.body("diaper",payload={"kind":"both"});e=self.post(b).json()["event"]
         self.assertEqual(c.post("/api/events/"+e["id"]+"/delete",headers=ch,json={"revision":1}).status_code,403)
         ce=self.post(self.body("water",payload={"amount_ml":20}),c,ch).json()["event"]
         self.assertEqual(c.post("/api/events/"+ce["id"]+"/delete",headers=ch,json={"revision":1}).status_code,200)
-        self.assertEqual(self.client.put("/api/members/"+caregiver,headers=self.headers,json={"active":False,"role":"caregiver","edit_own":True}).status_code,200)
+        self.assertEqual(self.client.put("/api/members/"+caregiver+"/password",headers=self.headers,json={"password":"12345"}).status_code,422)
+        self.assertEqual(self.client.put("/api/members/"+caregiver+"/password",headers=self.headers,json={"password":"111111"}).status_code,200)
         self.assertEqual(c.get("/api/me").status_code,401)
-        self.assertEqual(self.post(self.body("note",payload={"note":"x"}),c,ch).status_code,401)
-        self.assertEqual(self.client.put("/api/members/"+viewer,headers=self.headers,json={"active":True,"role":"caregiver","edit_own":False}).status_code,200)
-        ve=self.post(self.body("bath"),v,vh).json()["event"]
-        self.assertEqual(v.post("/api/events/"+ve["id"]+"/delete",headers=vh,json={"revision":1}).status_code,403)
+        self.login(TestClient(self.app),"caregiver","111111")
     def test_idempotency_duplicate_revision_and_audit(self):
         b=self.body("milk_feed",payload={"amount_ml":150});first=self.post(b)
         self.assertEqual(first.status_code,201,first.text);e=first.json()["event"]
@@ -91,7 +87,7 @@ class M1ApiTests(unittest.TestCase):
             self.assertEqual(c.execute("SELECT count(*) FROM event_revisions WHERE event_id=?",(e["id"],)).fetchone()[0],4)
     def test_unknown_quantities_and_common_events(self):
         for k,p,h in [("milk_feed",{"kind":"formula","amount_ml":150,"prepared_ml":180},8),("milk_feed",{"kind":"breast","duration_min":12},9),
-                      ("water",{},10),("diaper",{"kind":"both","shape":"软便"},11),("solid_feed",{"foods":["synthetic food"],"amount":3,"unit":"g","eaten":"some"},12),
+                      ("water",{},10),("diaper",{"kind":"both","shape":"软便"},11),("solid_feed",{"foods":["synthetic food"],"eaten":"some"},12),
                       ("bath",{},13),("activity",{"name":"synthetic activity"},14),("note",{"note":"synthetic note"},15),("soothe_start",{},16),("difficulty",{"sleepy":"yes"},17)]:
             r=self.post(self.body(k,h,payload=p));self.assertEqual(r.status_code,201,r.text)
         d=self.dashboard()
@@ -128,8 +124,7 @@ class M1ApiTests(unittest.TestCase):
         self.assertIn("default-src 'self'",self.client.get("/").headers["content-security-policy"])
         self.assertEqual(self.client.get("/static/app.js").status_code,200)
         self.assertEqual(self.client.get("/static/manifest.webmanifest").json()["display"],"standalone")
-        self.member("carer","caregiver")
-        c=TestClient(self.app);ch=self.login(c,"carer")
+        c=TestClient(self.app);ch=self.login(c,"caregiver","654321")
         m=self.client.get("/api/me").json()
         change={"version":m["household"]["version"],"household_name":"Test Family","child_name":"Synthetic",
                 "birth_date":"2020-01-01","timezone":TZ,"night_start":"20:00","night_end":"06:00"}
@@ -152,11 +147,14 @@ class M1ApiTests(unittest.TestCase):
         import sqlite3
         e=self.post(self.body("water",payload={"amount_ml":0})).json()["event"]
         backup=Path(self.tmp.name)/"copy.sqlite3"
-        with sqlite3.connect(self.db) as src,sqlite3.connect(backup) as dst:src.backup(dst)
-        restored=create_app(backup);c=TestClient(restored);self.login(c,"parent")
+        src=sqlite3.connect(self.db);dst=sqlite3.connect(backup)
+        try:src.backup(dst)
+        finally:dst.close();src.close()
+        restored=create_app(backup);c=TestClient(restored);self.login(c,"admin")
         d=c.get("/api/dashboard",params={"day":self.day.isoformat()}).json()
         self.assertEqual(d["water"]["known_ml"],0)
         self.assertEqual(c.get("/api/events",params={"day":self.day.isoformat()}).json()["events"][0]["id"],e["id"])
+        c.close()
     def test_restart_persistence_and_logout(self):
         e=self.post(self.body("bath")).json()["event"]
         other_app=create_app(self.db)
@@ -194,5 +192,10 @@ class DomainTests(unittest.TestCase):
         self.assertEqual(result["sleep_state"]["status"],"inactive");self.assertIsNone(result["sleep"]["minutes"])
     def test_reject_unknown_payload_and_invalid_preferences(self):
         with self.assertRaises(Invalid):validate_payload("bath",{"extra":1})
+        with self.assertRaises(Invalid):validate_payload("solid_feed",{"foods":["synthetic food"],"amount":3,"unit":"g"})
         with self.assertRaises(Invalid):validate_prefs({"actions":["fake"]})
+    def test_default_actions_use_stool_and_omit_bath(self):
+        self.assertIn("stool",DEFAULT_PREFS["actions"])
+        self.assertNotIn("bath",DEFAULT_PREFS["actions"])
+        self.assertNotIn("diaper",DEFAULT_PREFS["actions"])
 if __name__=="__main__":unittest.main()

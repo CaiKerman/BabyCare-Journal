@@ -21,23 +21,15 @@ from .domain import (DEFAULT_PREFS, EVENTS, Invalid, age_months, derive_home_con
 
 STATIC=Path(__file__).parent/"static"
 COOKIE="babycare_session"
-ROLES=("admin","caregiver","viewer")
+ROLES=("admin","caregiver")
 
 class Model(BaseModel):
     model_config=ConfigDict(extra="forbid",strict=True)
 class Login(Model):
     username:str=Field(max_length=40)
     password:str=Field(max_length=200)
-class Member(Model):
-    username:str
-    display_name:str
-    password:str
-    role:str
-    edit_own:bool=True
-class MemberUpdate(Model):
-    active:bool
-    role:str
-    edit_own:bool
+class PasswordUpdate(Model):
+    password:str=Field(max_length=200)
 class Profile(Model):
     version:int
     household_name:str
@@ -67,13 +59,8 @@ class Revision(Model):
 def problem(status,msg,code=None):
     raise HTTPException(status_code=status,detail={"message":msg,"code":code or "error"})
 
-def username_val(s):
-    s=s.strip().lower()
-    if not re.fullmatch(r"[a-z0-9_.-]{3,40}",s):raise Invalid("用户名须为 3–40 位字母、数字、点、横线或下划线")
-    return s
-
 def new_password(s):
-    if len(s)<10 or len(s)>200:raise Invalid("密码长度须为 10–200 位")
+    if not re.fullmatch(r"\d{6}",s):raise Invalid("密码须为 6 位数字")
     return s
 
 def validate_profile(name,child,birth,timezone,location=""):
@@ -216,6 +203,12 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
         with store.connect(write=True) as c:
             row=c.execute("""SELECT u.*,m.household_id FROM users u JOIN memberships m ON m.user_id=u.id
                             WHERE u.username=? AND m.active=1""",(name,)).fetchone()
+            if not row and name in ROLES:
+                # Simplified two-account login: "admin" / "caregiver" map to the
+                # single active membership for that role when a legacy username was used.
+                candidates=c.execute("""SELECT u.*,m.household_id FROM users u JOIN memberships m ON m.user_id=u.id
+                                        WHERE m.role=? AND m.active=1""",(name,)).fetchall()
+                if len(candidates)==1:row=candidates[0]
             ok=password_ok(data.password,row["password_hash"] if row else dummy)
             if not row or not ok:problem(401,"用户名或密码不正确")
             raw=secrets.token_urlsafe(32);csrf=secrets.token_urlsafe(24)
@@ -266,28 +259,19 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
     def members(req:Request):
         with store.connect() as c:
             u=auth(c,req,role="admin")
-            return [dict(r) for r in c.execute("""SELECT u.id,u.username,u.display_name,m.role,m.active,m.edit_own FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.household_id=? ORDER BY u.display_name""",(u["household_id"],))]
-    @app.post("/api/members",status_code=201)
-    def add_member(data:Member,req:Request):
-        name=username_val(data.username);display=textval(data.display_name,"显示名",60,True);pw=new_password(data.password)
-        if data.role not in ROLES:raise Invalid("角色无效")
+            return [dict(r) for r in c.execute("""SELECT u.id,u.username,u.display_name,m.role,m.active,m.edit_own FROM memberships m JOIN users u ON u.id=m.user_id WHERE m.household_id=? ORDER BY CASE m.role WHEN 'admin' THEN 0 ELSE 1 END,u.display_name""",(u["household_id"],))]
+    @app.put("/api/members/{id}/password")
+    def reset_password(id:str,data:PasswordUpdate,req:Request):
+        password=new_password(data.password)
         with store.connect(write=True) as c:
             u=auth(c,req,write=True,role="admin")
-            if c.execute("SELECT 1 FROM users WHERE username=?",(name,)).fetchone():problem(409,"用户名不可用")
-            id=uid();c.execute("INSERT INTO users VALUES(?,?,?,?)",(id,name,password_hash(pw),display))
-            c.execute("INSERT INTO memberships VALUES(?,?,?,?,?)",(u["household_id"],id,data.role,1,int(data.edit_own)))
-            audit(c,u["household_id"],u["user_id"],"member_add",id)
-        return {"id":id}
-    @app.put("/api/members/{id}")
-    def change_member(id:str,data:MemberUpdate,req:Request):
-        if data.role not in ROLES:raise Invalid("角色无效")
-        with store.connect(write=True) as c:
-            u=auth(c,req,write=True,role="admin")
-            if id==u["user_id"]:problem(409,"不能撤销或降低自己的管理员权限")
-            if not c.execute("SELECT 1 FROM memberships WHERE household_id=? AND user_id=?",(u["household_id"],id)).fetchone():problem(404,"成员不存在")
-            c.execute("UPDATE memberships SET active=?,role=?,edit_own=? WHERE household_id=? AND user_id=?",(int(data.active),data.role,int(data.edit_own),u["household_id"],id))
-            if not data.active:c.execute("DELETE FROM sessions WHERE household_id=? AND user_id=?",(u["household_id"],id))
-            audit(c,u["household_id"],u["user_id"],"member_update",id)
+            if not c.execute("SELECT 1 FROM memberships WHERE household_id=? AND user_id=?",(u["household_id"],id)).fetchone():problem(404,"账号不存在")
+            c.execute("UPDATE users SET password_hash=? WHERE id=?",(password_hash(password),id))
+            if id==u["user_id"]:
+                c.execute("DELETE FROM sessions WHERE household_id=? AND user_id=? AND token_hash<>?",(u["household_id"],id,u["token_hash"]))
+            else:
+                c.execute("DELETE FROM sessions WHERE household_id=? AND user_id=?",(u["household_id"],id))
+            audit(c,u["household_id"],u["user_id"],"password_reset",id)
         return {"ok":True}
 
     @app.post("/api/events",status_code=201)

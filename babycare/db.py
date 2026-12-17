@@ -133,3 +133,11 @@ def create_household(store, name, timezone, child, birth_date, username, passwor
         c.execute("INSERT INTO memberships(household_id,user_id,role) VALUES(?,?,?)", (h,u,"admin"))
         audit(c,h,u,"household_created",h)
     return h
+
+def create_account(store, household, username, password, display_name, role):
+    u=uid()
+    with store.connect(write=True) as c:
+        c.execute("INSERT INTO users VALUES(?,?,?,?)", (u,username,password_hash(password),display_name))
+        c.execute("INSERT INTO memberships(household_id,user_id,role) VALUES(?,?,?)", (household,u,role))
+        audit(c,household,u,"account_created",u)
+    return u
