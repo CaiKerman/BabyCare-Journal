@@ -49,6 +49,22 @@ CREATE TABLE IF NOT EXISTS event_revisions(
 CREATE TABLE IF NOT EXISTS audit(
  id INTEGER PRIMARY KEY AUTOINCREMENT, household_id TEXT NOT NULL, actor_id TEXT NOT NULL,
  action TEXT NOT NULL, resource_id TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS illness_episodes(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id), label TEXT NOT NULL DEFAULT '',
+ start_at TEXT NOT NULL, end_at TEXT, status TEXT NOT NULL CHECK(status IN ('active','recovered')),
+ revision INTEGER NOT NULL DEFAULT 1, client_key TEXT NOT NULL,
+ created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+ updated_by TEXT NOT NULL REFERENCES users(id), updated_at TEXT NOT NULL,
+ UNIQUE(household_id,client_key));
+CREATE INDEX IF NOT EXISTS illness_current ON illness_episodes(household_id,child_id,status,start_at);
+CREATE TABLE IF NOT EXISTS health_modes(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id), type TEXT NOT NULL CHECK(type IN ('unwell')),
+ start_at TEXT NOT NULL, end_at TEXT, reason TEXT NOT NULL DEFAULT '',
+ approved_by TEXT NOT NULL REFERENCES users(id), revision INTEGER NOT NULL DEFAULT 1,
+ client_key TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(household_id,client_key));
 """
 
 def uid():
@@ -95,11 +111,11 @@ class Store:
         c = sqlite3.connect(self.path, timeout=8)
         try:
             version = c.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1):
+            if version not in (0, 1, 2):
                 raise RuntimeError("数据库版本不受支持；请使用匹配版本及备份。")
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
-            c.execute("PRAGMA user_version=1")
+            c.execute("PRAGMA user_version=2")
             c.commit()
         finally:
             c.close()

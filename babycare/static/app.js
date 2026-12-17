@@ -1,10 +1,10 @@
 "use strict";
 const $=s=>document.querySelector(s);
 const root=$("#root"), dialog=$("#editor"), editor=$("#editor-content"), toast=$("#toast");
-const names={sleep_start:"入睡",sleep_end:"醒来",soothe_start:"开始哄睡",difficulty:"困意 / 哄睡难度",milk_feed:"喂奶",water:"饮水",solid_feed:"辅食",diaper:"尿布",outdoor_start:"外出",outdoor_end:"回家",bath:"洗澡",activity:"活动",note:"备注"};
+const names={sleep_start:"入睡",sleep_end:"醒来",soothe_start:"开始哄睡",difficulty:"困意 / 哄睡难度",milk_feed:"喂奶",water:"饮水",solid_feed:"辅食",diaper:"尿布",outdoor_start:"外出",outdoor_end:"回家",bath:"洗澡",activity:"活动",note:"备注",temperature:"测温",symptom:"症状"};
 const actionNames={sleep:"睡眠",milk_feed:"喂奶",stool:"便便",solid_feed:"辅食",water:"饮水",outdoor:"外出 / 回家",bath:"洗澡",soothe_start:"哄睡",difficulty:"困意 / 难度",activity:"活动",note:"备注"};
 const icons={sleep:"☾",milk_feed:"◉",stool:"◆",solid_feed:"♨",water:"♧",outdoor:"☀",bath:"≈",soothe_start:"☾",difficulty:"◷",activity:"✦",note:"≡"};
-const eventIcons={sleep_start:"☾",sleep_end:"☀",soothe_start:"☾",difficulty:"◷",milk_feed:"◉",water:"♧",solid_feed:"♨",diaper:"◆",outdoor_start:"☀",outdoor_end:"⌂",bath:"≈",activity:"✦",note:"≡"};
+const eventIcons={sleep_start:"☾",sleep_end:"☀",soothe_start:"☾",difficulty:"◷",milk_feed:"◉",water:"♧",solid_feed:"♨",diaper:"◆",outdoor_start:"☀",outdoor_end:"⌂",bath:"≈",activity:"✦",note:"≡",temperature:"℃",symptom:"✚"};
 const navs=[["home","⌂","首页"],["journal","▤","日记"],["stats","▥","统计"],["admin","⚙","管理"]];
 const state={me:null,dash:null,page:"home",day:null,filter:"",showDeleted:false,rows:[],contextRows:[],members:[],queue:[],busy:false,stale:false};
 let toastTimer,renderSequence=0,flushing=false;
@@ -127,16 +127,42 @@ function summary(d,part="all"){
  metric("辅食",d.solid_count?d.solid_count+" 次":"暂无","实际记录"),metric("饮水",amount(d.water),d.water.count?d.water.count+" 次 · 未知量 "+d.water.unknown_count:"暂无记录")];
  return el("div",{class:"summary-grid"+(part==="primary"?" primary-metrics":"")},...(part==="primary"?primary:part==="secondary"?secondary:[...primary,...secondary]));
 }
+function healthLinks(d){
+ const h=d.health||{},mode=h.mode||d.home_layout,last=(h.recent_ended||[])[0];
+ if(!writable())return small("健康状态："+(mode==="illness"?"生病模式":"日常"));
+ return el("div",{class:"health-links"},small("健康状态："+(mode==="illness"?"生病模式":"日常")),
+  button("开始病程",startEpisode,"small-action"),button("独立不适",startUnwell,"small-action ghost"),
+  last?button("重新开启上次病程",()=>reopenEpisode(last),"small-action"):null);
+}
+function healthPanel(d){
+ const h=d.health;if(!h)return null;
+ const eps=h.episodes||[],unwell=h.unwell||[],t=h.temperature||{},sy=h.symptoms||{},latest=t.latest;
+ const rowFor=(title,sub,action)=>el("div",{class:"health-row"},el("div",{class:"health-info"},el("strong",{},title),small(sub)),action);
+ return card(el("div",{class:"section-title"},el("h2",{},"病程与健康"),small("生病模式")),
+  eps.length?el("div",{class:"health-list"},...eps.map(e=>rowFor(e.label||"当前病程","开始于 "+dateLabel(e.start_at)+" · 已持续 "+mins(e.duration_minutes),writable()?button("结束病程",()=>endEpisode(e),"small-action danger"):null))):small("当前没有进行中的病程。"),
+  unwell.length?el("div",{class:"health-list"},...unwell.map(m=>rowFor("独立不适",(m.reason?m.reason+" · ":"")+"开始于 "+dateLabel(m.start_at)+" · 已持续 "+mins(m.duration_minutes),writable()?button("结束不适",()=>endMode(m),"small-action danger"):null))):null,
+  el("div",{class:"health-now"},el("div",{},small("最近体温"),el("strong",{},latest?latest.payload.celsius+" °C · "+timeLabel(latest.occurred_at)+" · "+siteLabel(latest.payload.site):"暂无记录")),el("div",{},small("今日测温 / 症状"),el("strong",{},(t.today_count||0)+" / "+(sy.today_count||0)+" 次"))),
+  writable()?el("div",{class:"row health-buttons"},button("测温",()=>openEditor("temperature"),"primary"),button("记录症状",()=>openEditor("symptom")),button("新增病程",startEpisode,"small-action"),unwell.length?null:button("独立不适",startUnwell,"small-action ghost")):null,
+  sy.recent?.length?el("details",{class:"health-recent"},el("summary",{},"最近症状（"+sy.recent.length+"）"),...sy.recent.map(e=>entry(e,false))):null);
+}
+function feedingPanel(d){
+ return card(el("div",{class:"section-title"},el("h3",{},"喂养摘要"),small("保持紧凑，仍可快捷记录")),
+  el("div",{class:"data-row"},small("今日奶量"),el("strong",{},amount(d.milk))),
+  el("div",{class:"data-row"},small("今日辅食 / 饮水"),el("strong",{},(d.solid_count||0)+" 次 · "+amount(d.water))),
+  writable()?el("div",{class:"row health-buttons"},button("喂奶",()=>openEditor("milk_feed"),"primary"),button("辅食",()=>openEditor("solid_feed")),button("饮水",()=>openEditor("water"))):null);
+}
 function home(){
  const d=state.dash;if(!d)return card("等待服务器状态…");
+ const sick=d.home_layout==="illness";
  const sleep=d.sleep_state.status,sleepLabel=sleep==="active"?"睡眠中":sleep==="inactive"?"清醒中":"睡眠状态未知";
- const status=el("section",{class:"card status-card"},el("div",{class:"status-line"},el("div",{},el("div",{class:"status-label"},"日常照护 · "+d.today),el("strong",{},sleepLabel),small(d.sleep_state.since?"自 "+dateLabel(d.sleep_state.since)+" · "+mins(Math.max(0,(Date.now()-Date.parse(d.sleep_state.since))/60000)):"尚无睡/醒记录")),el("div",{},small(d.age_months+" 月龄"))),
+ const status=el("section",{class:"card status-card"},el("div",{class:"status-line"},el("div",{},el("div",{class:"status-label"},(sick?"生病照护":"日常照护")+" · "+d.today),el("strong",{},sleepLabel),small(d.sleep_state.since?"自 "+dateLabel(d.sleep_state.since)+" · "+mins(Math.max(0,(Date.now()-Date.parse(d.sleep_state.since))/60000)):"尚无睡/醒记录")),el("div",{},small(d.age_months+" 月龄"))),
  el("div",{class:"data-row"},small("距上次喂奶"),el("strong",{},d.last_milk?since(d.last_milk.occurred_at):"暂无记录")),el("div",{class:"data-row"},small("距上次入睡"),el("strong",{},d.last_sleep?since(d.last_sleep.occurred_at):"暂无记录")),
  writable()?el("div",{class:"sleep-actions"},row(button(sleep==="active"?"醒来了":"睡着了",()=>quick(sleep==="active"?"sleep_end":"sleep_start"),"primary grow",state.busy),sleep==="unknown"?button("已醒来",()=>quick("sleep_end"),"",state.busy):null),el("div",{class:"sleep-presets"},[["睡着了","sleep_start"],["醒来了","sleep_end"]].map(([label,kind])=>el("div",{class:"preset-group"},small(label),el("div",{class:"preset-buttons"},...[10,20,30].map(m=>button(m+"分钟前",()=>quick(kind,null,false,m),"",state.busy))))))):null,
- small("健康状态与提醒尚未接入（M2）。"));
+ sick?null:healthLinks(d));
  const actions=state.me.preferences.actions.filter(a=>a!=="sleep"&&actionNames[a]).map(a=>actionButton(a,d));
- return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,section("其他记录概览",summary(d,"secondary")),
- section("最近记录",card(d.recent.length?d.recent.slice(0,5).map(e=>entry(e,false)):small("今天尚无记录"),button("查看日记",()=>go("journal"),"full"))));
+ const recent=section("最近记录",card(d.recent.length?d.recent.slice(0,5).map(e=>entry(e,false)):small("今天尚无记录"),button("查看日记",()=>go("journal"),"full")));
+ if(sick)return el("div",{},healthPanel(d),feedingPanel(d),status,writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,recent);
+ return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,section("其他记录概览",summary(d,"secondary")),recent);
 }
 function eventTitle(e){
  if(e.event_type==="diaper")return e.payload.kind==="stool"?"便便":e.payload.kind==="urine"?"尿布":"尿布 / 便便";
@@ -151,6 +177,17 @@ function actionButton(a,d){
    else openEditor(a);
  }}},el("span",{class:"action-icon","aria-hidden":"true"},icons[a]),label);
 }
+const SITES=[["axillary","腋温"],["forehead","额温"],["ear","耳温"],["oral","口温"],["rectal","肛温"],["unknown","未记录"]];
+const SYMPTOMS=[["fever","发烧"],["cough","咳嗽"],["runny_nose","流鼻涕"],["diarrhea","腹泻"],["vomit","呕吐"],["rash","皮疹"],["lethargy","精神差"],["other","其他症状"]];
+const siteLabel=v=>({axillary:"腋温",forehead:"额温",ear:"耳温",oral:"口温",rectal:"肛温"}[v]||"部位未记录");
+const symptomLabel=v=>({fever:"发烧",cough:"咳嗽",runny_nose:"流鼻涕",diarrhea:"腹泻",vomit:"呕吐",rash:"皮疹",lethargy:"精神差",other:"其他症状"}[v]||"症状");
+function episodePicker(current){
+ const eps=state.dash?.health?.episodes||[];
+ if(!eps.length)return null;
+ const options=[["","不关联病程"],...eps.map(e=>[e.id,e.label||"当前病程"])];
+ if(current&&!eps.some(e=>e.id===current))options.push([current,"原关联病程"]);
+ return select(options,current||"");
+}
 function formatEvent(e){
  const p=e.payload;const k=e.event_type;let label="";
  if(k==="milk_feed"){label=({formula:"配方奶",expressed:"瓶喂母乳",breast:"亲喂",other:"其他"}[p.kind]||"")+" · "+(p.amount_ml==null?"量未知":p.amount_ml+" mL");if(p.prepared_ml!=null)label+=" · 冲泡 "+p.prepared_ml+" mL";if(p.duration_min!=null)label+=" · "+p.duration_min+" 分";}
@@ -160,6 +197,8 @@ function formatEvent(e){
  if(["sleep_start","sleep_end"].includes(k))label=[({day:"小睡",night:"夜睡",unknown:"阶段未指定"}[p.kind]),p.nap_index?"第 "+p.nap_index+" 觉":null,p.night_wake?"夜醒":null].filter(Boolean).join(" · ");
  if(k==="difficulty")label="困意："+({yes:"有",no:"无",unknown:"未填"}[p.sleepy])+" · 难度："+({easy:"容易",moderate:"一般",hard:"困难",unknown:"未填"}[p.difficulty]);
  if(k==="activity")label=p.name;
+ if(k==="temperature")label=(p.celsius==null?"温度未知":p.celsius+" °C")+(p.site&&p.site!=="unknown"?" · "+siteLabel(p.site):"");
+ if(k==="symptom")label=symptomLabel(p.kind)+({mild:" · 轻微",moderate:" · 中等",severe:" · 明显"}[p.severity]||"");
  return [label,p.note].filter(Boolean).join("；");
 }
 function entry(e,edit=true){
@@ -276,6 +315,17 @@ function openEditor(kind,event=null,backdate=false){
    fields.append(field("睡眠阶段",phase),field("小睡序号（可选）",index),row(night,el("label",{on:{click:()=>night.click()}},"夜醒标记")));payloadFn=()=>({kind:phase.value,nap_index:getNum(index),night_wake:night.checked});
  }else if(kind==="difficulty"){
    const diff=select([["unknown","未填写"],["easy","容易"],["moderate","一般"],["hard","困难"]],p.difficulty||"unknown"),sleepy=select([["unknown","未填写"],["yes","有困意"],["no","无困意"]],p.sleepy||"unknown");fields.append(field("困意",sleepy),field("哄睡难度",diff));payloadFn=()=>({difficulty:diff.value,sleepy:sleepy.value});
+ }else if(kind==="temperature"){
+   const celsius=input("number",editing&&p.celsius!=null?p.celsius:"",{required:true,min:34,max:43,step:"0.1",inputmode:"decimal",placeholder:"如 37.2"});
+   const site=select(SITES,p.site||"axillary");
+   const episode=episodePicker(editing?(p.episode_id||""):(state.dash?.health?.episodes?.[0]?.id||""));
+   fields.append(field("体温（°C）",celsius),makeOptionButtons(celsius,[36.5,37,37.5,38,38.5,39],["36.5","37.0","37.5","38.0","38.5","39.0"]),field("测量部位",site),episode?field("关联病程",episode):null);
+   payloadFn=()=>({celsius:getNum(celsius),site:site.value,...(episode&&episode.value?{episode_id:episode.value}:{})});
+ }else if(kind==="symptom"){
+   const sym=select(SYMPTOMS,p.kind||"fever"),severity=select([["unknown","未填写"],["mild","轻微"],["moderate","中等"],["severe","明显"]],p.severity||"unknown");
+   const episode=episodePicker(editing?(p.episode_id||""):(state.dash?.health?.episodes?.[0]?.id||""));
+   fields.append(el("p",{},"记录一次症状；可关联当前病程以便汇总。"),makeOptionButtons(sym,SYMPTOMS.map(x=>x[0]),SYMPTOMS.map(x=>x[1])),field("症状",sym),field("程度",severity),episode?field("关联病程",episode):null);
+   payloadFn=()=>({kind:sym.value,severity:severity.value,...(episode&&episode.value?{episode_id:episode.value}:{})});
  }else if(kind==="activity"){
    const a=input("text",p.name||"",{required:true,maxlength:60,placeholder:"活动名称"});fields.append(field("活动",a));payloadFn=()=>({name:a.value});
  }else payloadFn=()=>({});
@@ -353,6 +403,43 @@ async function sendRecord(job,ui=null){
    else if(e.code==="suspected_duplicate"){if(confirm(e.message)){if(ui){state.busy=false;ui.save.disabled=false;ui.onDuplicate();return;}else{state.busy=false;job.body.confirm_duplicate=true;await sendRecord(job,ui);return;}}else if(ui)ui.error.textContent="未保存，已取消重复记录确认。";}
    else{if(ui)ui.error.textContent=e.message;else{notify(e.message);if(e.status===409){state.stale=true;state.busy=false;await refresh();}}}
  }finally{state.busy=false;if(ui)ui.save.disabled=false;if(state.me&&!dialog.open)render();}
+}
+async function sendHealth(job,message){
+ if(state.busy)return;state.busy=true;
+ try{await api(job.path,job.method,job.body);state.busy=false;notify(message);await refresh();if(state.queue.length)flushQueue(false);}
+ catch(e){if(failAuth(e))return;if(e.status===0||e.status>=500||e.code==="invalid_response"){enqueueJob({...job,label:job.label||message},e.message);state.stale=true;notify("网络或服务不可用，已加入待同步队列。");render();}else notify(e.message);}
+ finally{state.busy=false;if(state.me&&!dialog.open)render();}
+}
+function healthForm(title,path,extra,submitText,makeBody,message){
+ const when=input("datetime-local",local(new Date()),{required:true}),error=err(),save=el("button",{type:"submit",class:"primary"},submitText);
+ const form=el("form",{on:{submit:e=>{e.preventDefault();error.textContent="";try{
+   const body={...makeBody(),start_at:localToISO(when.value),start_timezone:tz()};dialog.close();
+   sendHealth({path,method:"POST",body,label:title},message);
+ }catch(ex){error.textContent=ex.message;}}}},
+  field("开始时间（"+tz()+"）",when),extra,error,el("div",{class:"form-foot"},button("取消",()=>dialog.close()),save));
+ editor.replaceChildren(dialogHeader(title),form);if(!dialog.open)dialog.showModal();
+}
+function startEpisode(){
+ if(!writable()||state.busy)return;
+ const label=input("text","",{maxlength:60,placeholder:"可选，如 发热"});
+ healthForm("开始病程","/illnesses",field("名称（可选）",label),"开始病程",()=>({label:label.value.trim(),client_key:newKey()}),"已开始病程");
+}
+function startUnwell(){
+ if(!writable()||state.busy)return;
+ const reason=input("text","",{maxlength:200,placeholder:"可选，如 接种后不适"});
+ healthForm("开启独立不适","/health-modes",field("说明（可选）",reason),"开启独立不适",()=>({type:"unwell",reason:reason.value.trim(),client_key:newKey()}),"已开启独立不适");
+}
+function endEpisode(e){
+ if(!writable()||state.busy)return;
+ if(confirm("确认结束这个病程？已记录的测温/症状会保留，也不会自动宣告痊愈。"))sendHealth({path:"/illnesses/"+encodeURIComponent(e.id)+"/end",method:"POST",body:{revision:e.revision,end_at:isoAt(new Date()),end_timezone:tz()},label:"结束病程"},"已结束病程");
+}
+function reopenEpisode(e){
+ if(!writable()||state.busy)return;
+ if(confirm("重新开启这个病程？首页会再次进入生病模式。"))sendHealth({path:"/illnesses/"+encodeURIComponent(e.id)+"/reopen",method:"POST",body:{revision:e.revision},label:"重新开启病程"},"已重新开启病程");
+}
+function endMode(m){
+ if(!writable()||state.busy)return;
+ if(confirm("确认结束独立不适状态？"))sendHealth({path:"/health-modes/"+encodeURIComponent(m.id)+"/end",method:"POST",body:{revision:m.revision,end_at:isoAt(new Date()),end_timezone:tz()},label:"结束独立不适"},"已结束独立不适");
 }
 async function modify(e,action){
  if(state.busy)return;

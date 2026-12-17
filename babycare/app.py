@@ -55,6 +55,21 @@ class EventUpdate(Model):
     confirm_duplicate:bool=False
 class Revision(Model):
     revision:int
+class EpisodeCreate(Model):
+    start_at:str
+    start_timezone:str
+    label:str=Field(default="",max_length=60)
+    client_key:str=Field(min_length=16,max_length=100)
+class EpisodeEnd(Model):
+    revision:int
+    end_at:str
+    end_timezone:str
+class ModeCreate(Model):
+    type:str
+    start_at:str
+    start_timezone:str
+    reason:str=Field(default="",max_length=200)
+    client_key:str=Field(min_length=16,max_length=100)
 
 def problem(status,msg,code=None):
     raise HTTPException(status_code=status,detail={"message":msg,"code":code or "error"})
@@ -187,6 +202,49 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
         audit(c,u["household_id"],u["user_id"],"event_"+operation,id)
         return r
 
+    def health_time(u,value,timezone):
+        z=zone(timezone);d=parse_time(value)
+        if d>now()+timedelta(seconds=30):raise Invalid("时间不能在未来")
+        if d.astimezone(zone(u["timezone"])).date()<parse_date(u["birth_date"]):raise Invalid("时间早于出生日期")
+        raw=datetime.fromisoformat(value.replace("Z","+00:00"))
+        if raw.utcoffset()!=d.astimezone(z).utcoffset():raise Invalid("时间偏移量与时区不匹配")
+        return iso(d)
+
+    def get_episode(c,u,id):
+        row=c.execute("SELECT * FROM illness_episodes WHERE id=? AND household_id=? AND child_id=?",
+                      (id,u["household_id"],u["child_id"])).fetchone()
+        if not row:problem(404,"病程不存在")
+        return row
+
+    def get_mode(c,u,id):
+        row=c.execute("SELECT * FROM health_modes WHERE id=? AND household_id=? AND child_id=?",
+                      (id,u["household_id"],u["child_id"])).fetchone()
+        if not row:problem(404,"不适状态不存在")
+        return row
+
+    def check_episode(c,u,payload):
+        eid=payload.get("episode_id")
+        if eid and not c.execute("SELECT 1 FROM illness_episodes WHERE id=? AND household_id=? AND child_id=?",
+                                 (eid,u["household_id"],u["child_id"])).fetchone():raise Invalid("关联的病程不存在")
+
+    def health_snapshot(c,u,at):
+        eps=[dict(r) for r in c.execute("SELECT * FROM illness_episodes WHERE household_id=? AND child_id=? ORDER BY start_at DESC,id DESC",(u["household_id"],u["child_id"]))]
+        modes=[dict(r) for r in c.execute("SELECT * FROM health_modes WHERE household_id=? AND child_id=? ORDER BY start_at DESC,id DESC",(u["household_id"],u["child_id"]))]
+        ctx=derive_home_context([{**e,"episode_id":e["id"]} for e in eps],modes,known=True,at=at)
+        def span(row):
+            start=parse_time(row["start_at"]);end=parse_time(row["end_at"]) if row["end_at"] else at
+            return max(0,round((min(end,at)-start).total_seconds()/60))
+        rows=events(c,u)
+        temps=[e for e in rows if e["event_type"]=="temperature"]
+        symptoms=[e for e in rows if e["event_type"]=="symptom"]
+        lo,hi=local_window(at.astimezone(zone(u["timezone"])).date(),u["timezone"])
+        return {"available":True,"mode":ctx["mode"],"episode_ids":ctx["episode_ids"],"unwell_ids":ctx["unwell_ids"],
+                "episodes":[{**{k:e[k] for k in ("id","label","start_at","status","revision")},"duration_minutes":span(e)} for e in eps if e["id"] in ctx["episode_ids"]],
+                "unwell":[{**{k:m[k] for k in ("id","type","reason","start_at","revision")},"duration_minutes":span(m)} for m in modes if m["id"] in ctx["unwell_ids"]],
+                "recent_ended":[{**{k:e[k] for k in ("id","label","start_at","end_at","revision")},"duration_minutes":span(e)} for e in eps if e["status"]=="recovered"][:5],
+                "temperature":{"latest":temps[-1] if temps else None,"today_count":len([e for e in temps if lo<=parse_time(e["occurred_at"])<hi])},
+                "symptoms":{"today_count":len([e for e in symptoms if lo<=parse_time(e["occurred_at"])<hi]),"recent":list(reversed(symptoms[-5:]))}}
+
     @app.get("/api/health")
     def health():return {"status":"ok","milestone":"M1"}
     @app.post("/api/login")
@@ -278,7 +336,7 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
     def create_event(data:EventCreate,req:Request):
         with store.connect(write=True) as c:
             u=auth(c,req,write=True,role="writer");kind=data.event_type
-            at,p=event_values(u,kind,data.occurred_at,data.occurred_timezone,data.payload)
+            at,p=event_values(u,kind,data.occurred_at,data.occurred_timezone,data.payload);check_episode(c,u,p)
             if data.source not in ("button","manual"):raise Invalid("当前版本不支持该记录来源")
             fingerprint=digest(encode([kind,at,data.occurred_timezone,p,data.source]))
             old=c.execute("SELECT id,request_hash,actor_id FROM events WHERE household_id=? AND client_key=?",(u["household_id"],data.client_key)).fetchone()
@@ -296,7 +354,7 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
         with store.connect(write=True) as c:
             u=auth(c,req,write=True,role="writer");old=get_event(c,u,id);can_edit(u,old);revision_ok(old,data.revision)
             if old["deleted_at"]:problem(409,"记录已删除，请先恢复","deleted")
-            at,p=event_values(u,old["event_type"],data.occurred_at,data.occurred_timezone,data.payload)
+            at,p=event_values(u,old["event_type"],data.occurred_at,data.occurred_timezone,data.payload);check_episode(c,u,p)
             warn_duplicate(c,u,old["event_type"],at,p,data.confirm_duplicate,id)
             c.execute("UPDATE events SET occurred_at=?,occurred_timezone=?,payload=?,revision=revision+1 WHERE id=?",(at,data.occurred_timezone,encode(p),id))
             validate_timeline(c,u);return {"event":save_revision(c,u,id,"edit")}
@@ -308,6 +366,63 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
             if (action=="delete")==bool(old["deleted_at"]):problem(409,"记录状态已变化","stale_revision")
             c.execute("UPDATE events SET deleted_at=?,revision=revision+1 WHERE id=?",(stamp() if action=="delete" else None,id))
             validate_timeline(c,u);return {"event":save_revision(c,u,id,action)}
+    @app.post("/api/illnesses",status_code=201)
+    def start_episode(data:EpisodeCreate,req:Request):
+        with store.connect(write=True) as c:
+            u=auth(c,req,write=True,role="writer");at=health_time(u,data.start_at,data.start_timezone)
+            label=textval(data.label,"病程名称",60) or ""
+            old=c.execute("SELECT * FROM illness_episodes WHERE household_id=? AND client_key=?",(u["household_id"],data.client_key)).fetchone()
+            if old:
+                if old["created_by"]!=u["user_id"]:problem(409,"幂等键冲突，不能覆盖旧记录","idempotency_conflict")
+                return {"episode":dict(old),"replayed":True}
+            id=uid();st=stamp()
+            c.execute("""INSERT INTO illness_episodes(id,household_id,child_id,label,start_at,status,revision,client_key,created_by,created_at,updated_by,updated_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(id,u["household_id"],u["child_id"],label,at,"active",1,data.client_key,u["user_id"],st,u["user_id"],st))
+            audit(c,u["household_id"],u["user_id"],"illness_start",id)
+            return {"episode":dict(get_episode(c,u,id)),"replayed":False}
+    @app.post("/api/illnesses/{id}/end")
+    def end_episode(id:str,data:EpisodeEnd,req:Request):
+        with store.connect(write=True) as c:
+            u=auth(c,req,write=True,role="writer");row=get_episode(c,u,id);revision_ok(row,data.revision)
+            if row["end_at"]:problem(409,"病程已结束，请刷新核对","stale_revision")
+            at=health_time(u,data.end_at,data.end_timezone)
+            if parse_time(at)<parse_time(row["start_at"]):raise Invalid("结束时间不能早于开始时间")
+            c.execute("UPDATE illness_episodes SET end_at=?,status='recovered',revision=revision+1,updated_by=?,updated_at=? WHERE id=?",(at,u["user_id"],stamp(),id))
+            audit(c,u["household_id"],u["user_id"],"illness_end",id)
+            return {"episode":dict(get_episode(c,u,id))}
+    @app.post("/api/illnesses/{id}/reopen")
+    def reopen_episode(id:str,data:Revision,req:Request):
+        with store.connect(write=True) as c:
+            u=auth(c,req,write=True,role="writer");row=get_episode(c,u,id);revision_ok(row,data.revision)
+            if not row["end_at"]:problem(409,"病程仍在进行中，请刷新核对","stale_revision")
+            c.execute("UPDATE illness_episodes SET end_at=NULL,status='active',revision=revision+1,updated_by=?,updated_at=? WHERE id=?",(u["user_id"],stamp(),id))
+            audit(c,u["household_id"],u["user_id"],"illness_reopen",id)
+            return {"episode":dict(get_episode(c,u,id))}
+    @app.post("/api/health-modes",status_code=201)
+    def start_mode(data:ModeCreate,req:Request):
+        if data.type!="unwell":raise Invalid("当前版本只支持独立不适状态")
+        with store.connect(write=True) as c:
+            u=auth(c,req,write=True,role="writer");at=health_time(u,data.start_at,data.start_timezone)
+            reason=textval(data.reason,"不适说明",200) or ""
+            old=c.execute("SELECT * FROM health_modes WHERE household_id=? AND client_key=?",(u["household_id"],data.client_key)).fetchone()
+            if old:
+                if old["approved_by"]!=u["user_id"]:problem(409,"幂等键冲突，不能覆盖旧记录","idempotency_conflict")
+                return {"mode":dict(old),"replayed":True}
+            id=uid();st=stamp()
+            c.execute("""INSERT INTO health_modes(id,household_id,child_id,type,start_at,end_at,reason,approved_by,revision,client_key,created_at,updated_at)
+                      VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",(id,u["household_id"],u["child_id"],"unwell",at,None,reason,u["user_id"],1,data.client_key,st,st))
+            audit(c,u["household_id"],u["user_id"],"unwell_start",id)
+            return {"mode":dict(get_mode(c,u,id)),"replayed":False}
+    @app.post("/api/health-modes/{id}/end")
+    def end_mode(id:str,data:EpisodeEnd,req:Request):
+        with store.connect(write=True) as c:
+            u=auth(c,req,write=True,role="writer");row=get_mode(c,u,id);revision_ok(row,data.revision)
+            if row["end_at"]:problem(409,"不适状态已结束，请刷新核对","stale_revision")
+            at=health_time(u,data.end_at,data.end_timezone)
+            if parse_time(at)<parse_time(row["start_at"]):raise Invalid("结束时间不能早于开始时间")
+            c.execute("UPDATE health_modes SET end_at=?,revision=revision+1,updated_at=? WHERE id=?",(at,stamp(),id))
+            audit(c,u["household_id"],u["user_id"],"unwell_end",id)
+            return {"mode":dict(get_mode(c,u,id))}
     @app.get("/api/events")
     def list_events(req:Request,day:str,kind:str="",include_deleted:bool=False):
         d=parse_date(day)
@@ -323,8 +438,10 @@ def create_app(db_path,secure_cookie=False,allowed_origin=None):
             u=auth(c,req);at=now();today=at.astimezone(zone(u["timezone"])).date();d=parse_date(day) if day else today
             if d>today:raise Invalid("不能查询未来日期")
             result=projection(events(c,u),d,u["timezone"],at,prefs(c,u))
+            health=health_snapshot(c,u,at)
             return {**result,"generated_at":iso(at),"today":today.isoformat(),"age_months":age_months(parse_date(u["birth_date"]),today),
-                    "health_context":derive_home_context(known=False),"home_layout":"daily","weather":{"available":False},"reminders":{"available":False},
+                    "health_context":{"mode":health["mode"],"episode_ids":health["episode_ids"],"unwell_ids":health["unwell_ids"],"available":True},
+                    "health":health,"home_layout":health["mode"],"weather":{"available":False},"reminders":{"available":False},
                     "timezone":u["timezone"]}
     @app.get("/")
     def index():return FileResponse(STATIC/"index.html",headers={"Cache-Control":"no-cache"})
