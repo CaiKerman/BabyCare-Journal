@@ -69,3 +69,22 @@ button.timeline-node:hover{border-color:var(--primary)}
 .timeline-deleted{margin-top:16px}
 .timeline-deleted summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 @media(max-width:360px){.timeline-body{grid-template-columns:36px 12px minmax(0,1fr)}.timeline-node{padding:5px 6px;gap:4px}.timeline-node .node-dot{width:20px;height:20px;font-size:.75rem}.timeline-node strong{font-size:.8rem}}
+/* Reminder center, supplement plans and care handoff. */
+.handoff-line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px;background:var(--surface2);border-radius:12px;margin-bottom:8px}
+.handoff-line>div:first-child{display:grid;gap:1px}
+.handoff-line .row{gap:6px}
+.reminder-list,.reminder-rest{display:grid}
+.reminder-rest{margin-top:8px;border-top:1px dashed var(--line);padding-top:8px}
+.reminder-item{display:grid;gap:6px;padding:10px 0;border-top:1px solid var(--line)}
+.reminder-item:first-child{border-top:0}
+.reminder-main{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.reminder-title{display:grid;gap:2px;min-width:0;overflow-wrap:anywhere}
+.reminder-title strong{font-size:1.02rem}
+.reminder-actions{display:flex;gap:6px;flex-wrap:wrap}
+.reminder-actions button{min-height:40px;padding:6px 10px;font-size:.85rem}
+.rule-row{display:grid;gap:6px;padding:12px 0;border-top:1px solid var(--line)}
+.rule-row:first-of-type{border-top:0}
+.rule-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.rule-grid .field{margin:4px 0}
+.rule-new{margin-top:10px}
+.rule-new summary{cursor:pointer;font-weight:650;min-height:44px;display:flex;align-items:center}

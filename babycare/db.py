@@ -65,6 +65,40 @@ CREATE TABLE IF NOT EXISTS health_modes(
  approved_by TEXT NOT NULL REFERENCES users(id), revision INTEGER NOT NULL DEFAULT 1,
  client_key TEXT NOT NULL, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
  UNIQUE(household_id,client_key));
+CREATE TABLE IF NOT EXISTS reminder_rules(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id), type TEXT NOT NULL CHECK(type IN ('supplement')),
+ title TEXT NOT NULL, dose REAL NOT NULL CHECK(dose>0), unit TEXT NOT NULL,
+ time_local TEXT NOT NULL, enabled INTEGER NOT NULL DEFAULT 1,
+ version INTEGER NOT NULL DEFAULT 1, client_key TEXT NOT NULL,
+ created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+ updated_by TEXT NOT NULL REFERENCES users(id), updated_at TEXT NOT NULL,
+ UNIQUE(household_id,client_key));
+CREATE TABLE IF NOT EXISTS reminder_jobs(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id), rule_id TEXT NOT NULL REFERENCES reminder_rules(id),
+ rule_version INTEGER NOT NULL, due_at TEXT NOT NULL, period_key TEXT NOT NULL,
+ dedup_key TEXT NOT NULL, state TEXT NOT NULL CHECK(state IN
+ ('pending','acked','snoozed','skipped','cancelled','expired','failed')),
+ attempts INTEGER NOT NULL DEFAULT 0, generation INTEGER NOT NULL DEFAULT 1,
+ cancellation_reason TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
+ UNIQUE(household_id,dedup_key));
+CREATE INDEX IF NOT EXISTS reminder_job_due ON reminder_jobs(household_id,child_id,state,due_at);
+CREATE TABLE IF NOT EXISTS supplement_intakes(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id), plan_id TEXT NOT NULL REFERENCES reminder_rules(id),
+ period_key TEXT NOT NULL, amount REAL NOT NULL, unit TEXT NOT NULL,
+ event_id TEXT NOT NULL REFERENCES events(id), recorded_by TEXT NOT NULL REFERENCES users(id),
+ recorded_at TEXT NOT NULL, UNIQUE(household_id,plan_id,period_key));
+CREATE TABLE IF NOT EXISTS care_handoffs(
+ id TEXT PRIMARY KEY, household_id TEXT NOT NULL REFERENCES households(id),
+ child_id TEXT NOT NULL REFERENCES children(id),
+ from_user_id TEXT NOT NULL REFERENCES users(id), to_user_id TEXT NOT NULL REFERENCES users(id),
+ note TEXT NOT NULL DEFAULT '', started_at TEXT NOT NULL, ended_at TEXT,
+ revision INTEGER NOT NULL DEFAULT 1, confirmed_by TEXT REFERENCES users(id), confirmed_at TEXT,
+ client_key TEXT NOT NULL, created_by TEXT NOT NULL REFERENCES users(id), created_at TEXT NOT NULL,
+ UNIQUE(household_id,client_key));
+CREATE INDEX IF NOT EXISTS handoff_current ON care_handoffs(household_id,child_id,ended_at,started_at);
 """
 
 def uid():
@@ -111,11 +145,11 @@ class Store:
         c = sqlite3.connect(self.path, timeout=8)
         try:
             version = c.execute("PRAGMA user_version").fetchone()[0]
-            if version not in (0, 1, 2):
+            if version not in (0, 1, 2, 3):
                 raise RuntimeError("数据库版本不受支持；请使用匹配版本及备份。")
             c.execute("PRAGMA journal_mode=WAL")
             c.executescript(SCHEMA)
-            c.execute("PRAGMA user_version=2")
+            c.execute("PRAGMA user_version=3")
             c.commit()
         finally:
             c.close()

@@ -8,7 +8,7 @@ EVENTS = {
  "sleep_start":"入睡","sleep_end":"醒来","soothe_start":"开始哄睡","difficulty":"困意/哄睡难度",
  "milk_feed":"喂奶","water":"饮水","solid_feed":"辅食","diaper":"尿布",
  "outdoor_start":"外出","outdoor_end":"回家","bath":"洗澡","activity":"活动","note":"备注",
- "temperature":"测温","symptom":"症状"
+ "temperature":"测温","symptom":"症状","supplement_taken":"补剂"
 }
 QUICK_ACTIONS = ["sleep","milk_feed","stool","solid_feed","water","outdoor","soothe_start","difficulty","activity","note","bath"]
 DEFAULT_PREFS = {"actions":QUICK_ACTIONS[:8], "milk_amounts":[60,90,120,150,180,210],
@@ -104,6 +104,12 @@ def validate_payload(kind,payload):
                    severity=choose(p.get("severity"),["mild","moderate","severe","unknown"],"症状程度","unknown"))
         episode=textval(p.get("episode_id"),"病程",40)
         if episode:out["episode_id"]=episode
+    elif kind=="supplement_taken":
+        fields|={"plan_id","amount","unit"}
+        amount=num(p.get("amount"),"补剂剂量",1000,True)
+        if amount<=0:raise Invalid("补剂剂量必须大于 0")
+        out.update(plan_id=textval(p.get("plan_id"),"补剂计划",40,True),
+                   amount=amount,unit=textval(p.get("unit"),"补剂单位",10,True))
     if set(p)-fields:raise Invalid("记录包含不支持的字段")
     note=textval(p.get("note"),"备注",500,kind=="note")
     if note:out["note"]=note

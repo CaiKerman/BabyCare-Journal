@@ -1,12 +1,12 @@
 "use strict";
 const $=s=>document.querySelector(s);
 const root=$("#root"), dialog=$("#editor"), editor=$("#editor-content"), toast=$("#toast");
-const names={sleep_start:"入睡",sleep_end:"醒来",soothe_start:"开始哄睡",difficulty:"困意 / 哄睡难度",milk_feed:"喂奶",water:"饮水",solid_feed:"辅食",diaper:"尿布",outdoor_start:"外出",outdoor_end:"回家",bath:"洗澡",activity:"活动",note:"备注",temperature:"测温",symptom:"症状"};
+const names={sleep_start:"入睡",sleep_end:"醒来",soothe_start:"开始哄睡",difficulty:"困意 / 哄睡难度",milk_feed:"喂奶",water:"饮水",solid_feed:"辅食",diaper:"尿布",outdoor_start:"外出",outdoor_end:"回家",bath:"洗澡",activity:"活动",note:"备注",temperature:"测温",symptom:"症状",supplement_taken:"补剂"};
 const actionNames={sleep:"睡眠",milk_feed:"喂奶",stool:"便便",solid_feed:"辅食",water:"饮水",outdoor:"外出 / 回家",bath:"洗澡",soothe_start:"哄睡",difficulty:"困意 / 难度",activity:"活动",note:"备注"};
 const icons={sleep:"☾",milk_feed:"◉",stool:"◆",solid_feed:"♨",water:"♧",outdoor:"☀",bath:"≈",soothe_start:"☾",difficulty:"◷",activity:"✦",note:"≡"};
-const eventIcons={sleep_start:"☾",sleep_end:"☀",soothe_start:"☾",difficulty:"◷",milk_feed:"◉",water:"♧",solid_feed:"♨",diaper:"◆",outdoor_start:"☀",outdoor_end:"⌂",bath:"≈",activity:"✦",note:"≡",temperature:"℃",symptom:"✚"};
+const eventIcons={sleep_start:"☾",sleep_end:"☀",soothe_start:"☾",difficulty:"◷",milk_feed:"◉",water:"♧",solid_feed:"♨",diaper:"◆",outdoor_start:"☀",outdoor_end:"⌂",bath:"≈",activity:"✦",note:"≡",temperature:"℃",symptom:"✚",supplement_taken:"◍"};
 const navs=[["home","⌂","首页"],["journal","▤","日记"],["stats","▥","统计"],["admin","⚙","管理"]];
-const state={me:null,dash:null,page:"home",day:null,filter:"",showDeleted:false,rows:[],contextRows:[],members:[],queue:[],busy:false,stale:false};
+const state={me:null,dash:null,page:"home",day:null,filter:"",showDeleted:false,rows:[],contextRows:[],members:[],rules:null,queue:[],busy:false,stale:false};
 let toastTimer,renderSequence=0,flushing=false;
 const el=(tag,props={},...children)=>{const e=document.createElement(tag);for(const [k,v] of Object.entries(props)){if(k==="class")e.className=v;else if(k==="on")Object.entries(v).forEach(([name,cb])=>e.addEventListener(name,cb));else if(k==="text")e.textContent=v;else if(k==="value")e.value=v??"";else if(k==="checked")e.checked=!!v;else if(k==="style"&&v&&typeof v==="object")Object.entries(v).forEach(([prop,val])=>e.style.setProperty(prop,String(val)));else if(v!==false&&v!=null)e.setAttribute(k,v===true?"":String(v));}for(const item of children.flat(Infinity)){if(item!==null&&item!==undefined)e.append(item instanceof Node?item:document.createTextNode(String(item)));}return e;};
 const button=(text,fn,cls="",disabled=false)=>el("button",{type:"button",class:cls,disabled,on:{click:fn}},text);
@@ -52,6 +52,16 @@ function queueDrop(items,id){return items.filter(x=>x.id!==id)}
 function queueDelay(attempts){return Math.min(60000,5000*2**Math.min(attempts||0,4))}
 function queueDue(items,manual,at=Date.now()){return items.filter(x=>x.status!=="conflict"&&(manual||x.status!=="failed")&&(manual||!x.nextAt||x.nextAt<=at))}
 // End offline queue helpers.
+// Reminder helpers: pure functions (no DOM), exercised by tests/frontend_reminders.test.cjs.
+const VOICE_KEY="babycare.voice.v1";
+function voiceOn(storage=localStorage){try{return storage.getItem(VOICE_KEY)==="on"}catch{return false}}
+function fmtDose(v){const n=Number(v);return Number.isFinite(n)?String(Number(n.toFixed(2))):String(v??"")}
+function reminderState(item){return item&&(item.state==="pending"||item.state==="snoozed")}
+function reminderDue(items,at=Date.now()){return (items||[]).filter(x=>reminderState(x)&&x.due&&Date.parse(x.due_at)<=at)}
+function reminderVoiceAllowed(item,me){if(!item||!me)return false;if(item.assignee)return item.assignee.id===me.user.id;return me.user.role==="admin"}
+function reminderTag(item){return `${item.id}:${item.due_at}:${item.state}`}
+function reminderText(item){return `提醒：${item.title}，${fmtDose(item.dose)}${item.unit}，计划 ${item.time_local}。请核对后记录服用。`}
+// End reminder helpers.
 function localToISO(v){if(!/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(v))throw Error("请选择有效日期与时间");const guess=Date.parse(v+":00Z");let hits=[];for(const n of [-86400000,0,86400000]){const o=offsetMinutes(guess+n),candidate=guess-o*60000;if(local(candidate)===v&&!hits.includes(candidate))hits.push(candidate);}if(hits.length!==1)throw Error(hits.length?"该时刻存在夏令时歧义，请选不歧义时刻":"该时刻不存在，请检查时区");return isoAt(hits[0]);}
 function mins(v){if(v===null||v===undefined)return "暂无记录";const n=Math.floor(v);return n>=60?`${Math.floor(n/60)}小时 ${n%60}分`:`${n} 分钟`;}
 function since(dt){if(!dt)return "暂无记录";return mins(Math.max(0,(Date.now()-Date.parse(dt))/60000))+"前"}
@@ -61,7 +71,7 @@ function roleLabel(v){return v==="admin"?"管理员":v==="caregiver"?"照料者"
 function writable(){return true}
 function canEdit(e){return role()==="admin"||(role()==="caregiver"&&state.me.user.edit_own&&e.actor_id===state.me.user.id)}
 function applyTheme(){document.body.classList.toggle("night",Boolean(state.me?.preferences.night_theme))}
-function clearPrivate(){renderSequence++;state.busy=false;state.me=null;state.dash=null;state.rows=[];state.contextRows=[];state.queue=[];state.members=[];state.history=null;state.day=null;state.page="home";state.filter="";state.showDeleted=false;state.stale=false;clearTimeout(toastTimer);toast.hidden=true;toast.replaceChildren();if(dialog.open)dialog.close();editor.replaceChildren();}
+function clearPrivate(){renderSequence++;state.busy=false;state.me=null;state.dash=null;state.rows=[];state.contextRows=[];state.queue=[];state.members=[];state.rules=null;state.history=null;state.day=null;state.page="home";state.filter="";state.showDeleted=false;state.stale=false;clearTimeout(toastTimer);toast.hidden=true;toast.replaceChildren();if(dialog.open)dialog.close();editor.replaceChildren();}
 function failAuth(e){if(e.status!==401)return false;clearPrivate();login();return true;}
 function login(message=""){
  document.title="宝宝成长日记";document.body.classList.remove("night");
@@ -100,11 +110,11 @@ async function refresh(){
      }
      else{const historical=selected===d.today?d:await api("/dashboard?day="+encodeURIComponent(selected));if(seq!==renderSequence)return;state.history=historical;}
    }
-   if(state.page==="admin"&&role()==="admin"){const m=await api("/members");if(seq!==renderSequence)return;state.members=m}
+   if(state.page==="admin"&&role()==="admin"){const [m,rr]=await Promise.all([api("/members"),api("/reminder-rules")]);if(seq!==renderSequence)return;state.members=m;state.rules=rr.rules;}
  }catch(e){if(seq!==renderSequence)return;if(failAuth(e))return;state.stale=true;notify(e.message);}
- finally{if(seq===renderSequence){state.busy=false;if(state.me)render();}}
+ finally{if(seq===renderSequence){state.busy=false;if(state.me){render();announceReminders();}}}
 }
-function go(page){state.page=page;state.day=today();state.rows=[];state.history=null;refresh();window.scrollTo(0,0);}
+function go(page){state.page=page;state.day=today();state.rows=[];state.history=null;if(page==="admin"){state.members=null;state.rules=null}refresh();window.scrollTo(0,0);}
 function render(){
  if(!state.me)return;document.title=state.me.child.name+" · 成长日记";
  const headingTitle=state.page==="home"?state.me.child.name+"的成长日记":navs.find(x=>x[0]===state.page)[2];
@@ -151,6 +161,101 @@ function feedingPanel(d){
   el("div",{class:"data-row"},small("今日辅食 / 饮水"),el("strong",{},(d.solid_count||0)+" 次 · "+amount(d.water))),
   writable()?el("div",{class:"row health-buttons"},button("喂奶",()=>openEditor("milk_feed"),"primary"),button("辅食",()=>openEditor("solid_feed")),button("饮水",()=>openEditor("water"))):null);
 }
+function reminderPanel(d){
+ const r=d.reminders;
+ if(!r||!r.available)return card(el("h2",{},"提醒中心"),small("提醒服务暂不可用；请刷新重试。"));
+ const items=r.items||[],cg=r.current_caregiver,voice=voiceOn();
+ const stateLabel={pending:"待确认",snoozed:"已稍后",skipped:"已跳过",expired:"已过期",acked:"已确认"};
+ const itemLabel=item=>stateLabel[item.state]||item.state;
+ const itemRow=item=>{
+   const meta=["计划 "+item.time_local,itemLabel(item),item.due&&reminderState(item)?"现在应处理":null].filter(Boolean).join(" · ");
+   const who=item.assignee?" · 接收人 "+item.assignee.name:"";
+   const done=item.intake?small("已记录 "+fmtDose(item.intake.amount)+item.intake.unit+" · "+item.intake.actor_name+" · "+dateLabel(item.intake.recorded_at)):null;
+   const warn=item.state==="expired"?small("已过期 · 请核对是否漏服，不建议自行补双倍。"):null;
+   const actions=item.can_act&&(!item.intake||item.state==="expired")?el("div",{class:"reminder-actions"},
+     button(item.state==="expired"?"记录服用":"已服用",()=>openIntake(item),"small-action primary"),
+     reminderState(item)?button("稍后10分钟",()=>snoozeReminder(item),"small-action"):null,
+     reminderState(item)?button("跳过",()=>skipReminder(item),"small-action ghost"):null):null;
+   return el("div",{class:"reminder-item"},el("div",{class:"reminder-main"},el("div",{class:"reminder-title"},
+     el("strong",{},item.title+" · "+fmtDose(item.dose)+item.unit),small(meta+who),done,warn),actions),
+     !item.can_act?small("只读成员可查看提醒，不能确认或跳过。"):null);
+ };
+ const due=items.filter(x=>reminderState(x)&&x.due),rest=items.filter(x=>!due.includes(x));
+ const handoffLine=el("div",{class:"handoff-line"},el("div",{},small("当前照料人"),el("strong",{},cg?cg.name:"未设置")),
+   el("div",{class:"row"},cg&&!cg.confirmed&&cg.id===state.me.user.id?button("确认收到",confirmHandoff,"small-action primary"):null,
+     state.me.user.role!=="viewer"?button("交接照护",handoffDialog,"small-action"):null));
+ return card(el("div",{class:"section-title"},el("h2",{},"提醒中心"),button(voice?"语音播报：开":"语音播报：关",toggleVoice,"small-action"+(voice?" selected":""))),
+   small("站内提醒；语音仅在本页面保持打开时播报，关闭页面或后台不会送达。"),
+   handoffLine,
+   due.length?el("div",{class:"reminder-list"},...due.map(itemRow)):small("现在没有到期的提醒。"),
+   rest.length?el("div",{class:"reminder-rest"},...rest.map(itemRow)):null);
+}
+function openIntake(item){
+ if(state.busy||!item.can_act)return;
+ const when=input("datetime-local",local(new Date()),{required:true}),dose=numeric(item.dose),unit=input("text",item.unit,{maxlength:10,required:true});
+ const error=err(),save=el("button",{type:"submit",class:"primary"},"确认已服用");
+ const form=el("form",{on:{submit:e=>{e.preventDefault();error.textContent="";try{
+   const amount=Number(dose.value);if(!(amount>0))throw Error("请输入有效剂量");
+   dialog.close();
+   sendRecord({path:`/supplements/${item.rule_id}/intake`,method:"POST",kind:"supplement_taken",label:"补剂 · "+item.title,
+     body:{occurred_at:localToISO(when.value),occurred_timezone:tz(),amount,unit:unit.value.trim(),client_key:newKey()}},null);
+ }catch(ex){error.textContent=ex.message;}}}},
+  field("服用时间（"+tz()+"）",when),el("div",{class:"row"},field("剂量",dose),field("单位",unit)),
+  item.state==="expired"?small("该提醒已过期；请核对是否漏服，不建议自行补双倍。"):small("将记录实际服用，并结束今天的该条提醒。"),
+  error,el("div",{class:"form-foot"},button("取消",()=>dialog.close()),save));
+ editor.replaceChildren(dialogHeader("记录服用 · "+item.title),form);if(!dialog.open)dialog.showModal();
+}
+function snoozeReminder(item){
+ if(state.busy)return;
+ sendHealth({path:`/reminders/${item.id}/snooze`,method:"POST",body:{minutes:10},label:"稍后提醒"},"已稍后 10 分钟提醒");
+}
+function skipReminder(item){
+ if(state.busy)return;
+ if(!confirm("跳过本次补剂提醒？跳过后仍可在补剂待办中记录实际服用。"))return;
+ sendHealth({path:`/reminders/${item.id}/skip`,method:"POST",body:{reason:"手动跳过"},label:"跳过提醒"},"已跳过本次提醒");
+}
+async function handoffDialog(){
+ if(state.busy)return;
+ let data;try{data=await api("/handoffs")}catch(e){if(!failAuth(e))notify(e.message);return}
+ const members=(data.members||[]).filter(m=>m.id!==state.me.user.id&&m.role!=="viewer");
+ if(!members.length){notify("没有可交接的照料者成员");return;}
+ const target=select(members.map(m=>[m.id,m.name+" · "+roleLabel(m.role)]),members[0].id);
+ const note=input("text","",{maxlength:200,placeholder:"可选，例如：我出门了"});
+ const error=err(),save=el("button",{type:"submit",class:"primary"},"确认交接");
+ const form=el("form",{on:{submit:e=>{e.preventDefault();error.textContent="";dialog.close();
+   sendHealth({path:"/handoffs",method:"POST",body:{to_user_id:target.value,note:note.value.trim(),client_key:newKey()},label:"照护交接"},"已交接照护");}}},
+  field("交接给",target),field("说明（可选）",note),small("交接后仅当前照料人设备进行语音播报；提醒仍由服务器唯一调度。"),
+  error,el("div",{class:"form-foot"},button("取消",()=>dialog.close()),save));
+ editor.replaceChildren(dialogHeader("交接照护"),form);if(!dialog.open)dialog.showModal();
+}
+function confirmHandoff(){
+ const current=state.dash?.reminders?.current_caregiver;
+ if(!current||!current.handoff_id){notify("没有待确认的交接");return;}
+ sendHealth({path:`/handoffs/${current.handoff_id}/confirm`,method:"POST",body:{revision:current.revision},label:"确认交接"},"已确认接手照护");
+}
+function toggleVoice(){
+ const next=voiceOn()?"off":"on";
+ try{localStorage.setItem(VOICE_KEY,next)}catch{}
+ if(next==="on"){notify("已开启前台语音播报（仅页面打开时有效）");announceReminders();}
+ else{notify("已关闭语音播报");try{window.speechSynthesis?.cancel()}catch{}}
+ render();
+}
+function announceReminders(){
+ if(!state.me||!voiceOn()||document.hidden)return;
+ if(!("speechSynthesis" in window)||typeof SpeechSynthesisUtterance==="undefined")return;
+ const items=reminderDue(state.dash?.reminders?.items);
+ if(!items.length)return;
+ let said=[];try{said=JSON.parse(localStorage.getItem(voiceScope())||"[]")}catch{}
+ if(!Array.isArray(said))said=[];
+ for(const item of items){
+   if(!reminderVoiceAllowed(item,state.me))continue;
+   const tag=reminderTag(item);if(said.includes(tag))continue;
+   const speech=new SpeechSynthesisUtterance(reminderText(item));speech.lang="zh-CN";speech.rate=0.95;
+   window.speechSynthesis.speak(speech);said.push(tag);
+ }
+ try{localStorage.setItem(voiceScope(),JSON.stringify(said.slice(-100)))}catch{}
+}
+function voiceScope(){return state.me?`${VOICE_KEY}.said.${state.me.household.id}.${state.me.user.id}.${state.me.child.id}`:null}
 function home(){
  const d=state.dash;if(!d)return card("等待服务器状态…");
  const sick=d.home_layout==="illness";
@@ -161,8 +266,8 @@ function home(){
  sick?null:healthLinks(d));
  const actions=state.me.preferences.actions.filter(a=>a!=="sleep"&&actionNames[a]).map(a=>actionButton(a,d));
  const recent=section("最近记录",card(d.recent.length?d.recent.slice(0,5).map(e=>entry(e,false)):small("今天尚无记录"),button("查看日记",()=>go("journal"),"full")));
- if(sick)return el("div",{},healthPanel(d),feedingPanel(d),status,writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,recent);
- return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,section("其他记录概览",summary(d,"secondary")),recent);
+ if(sick)return el("div",{},healthPanel(d),feedingPanel(d),status,writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,reminderPanel(d),recent);
+ return el("div",{},status,section("今日概览",summary(d,"primary")),writable()?section("快捷记录",el("div",{class:"actions"},...actions)):null,reminderPanel(d),section("其他记录概览",summary(d,"secondary")),recent);
 }
 function eventTitle(e){
  if(e.event_type==="diaper")return e.payload.kind==="stool"?"便便":e.payload.kind==="urine"?"尿布":"尿布 / 便便";
@@ -199,6 +304,7 @@ function formatEvent(e){
  if(k==="activity")label=p.name;
  if(k==="temperature")label=(p.celsius==null?"温度未知":p.celsius+" °C")+(p.site&&p.site!=="unknown"?" · "+siteLabel(p.site):"");
  if(k==="symptom")label=symptomLabel(p.kind)+({mild:" · 轻微",moderate:" · 中等",severe:" · 明显"}[p.severity]||"");
+ if(k==="supplement_taken")label="服用 "+fmtDose(p.amount)+p.unit;
  return [label,p.note].filter(Boolean).join("；");
 }
 function entry(e,edit=true){
@@ -394,7 +500,7 @@ async function sendRecord(job,ui=null){
  if(state.busy)return;state.busy=true;if(ui)ui.save.disabled=true;
  try{
    const res=await api(job.path,job.method,job.body);if(dialog.open)dialog.close();
-   const e=res.event;const deleting=job.path.endsWith("/delete"),restoring=job.path.endsWith("/restore");notify((deleting?"已删除":restoring?"已恢复":"已保存")+" · "+eventTitle(e),deleting?()=>modify(e,"restore"):job.method==="POST"&&!restoring?()=>modify(e,"delete"):null,deleting?"恢复":"撤销");state.busy=false;await refresh();if(state.queue.length)flushQueue(false);
+   const e=res.event;const deleting=job.path.endsWith("/delete"),restoring=job.path.endsWith("/restore");const undo=deleting?()=>modify(e,"restore"):job.method==="POST"&&!restoring&&job.kind!=="supplement_taken"?()=>modify(e,"delete"):null;notify((deleting?"已删除":restoring?"已恢复":"已保存")+" · "+eventTitle(e),undo,deleting?"恢复":"撤销");state.busy=false;await refresh();if(state.queue.length)flushQueue(false);
  }catch(e){
    if(failAuth(e))return;
    if(e.status===0||e.status>=500||e.code==="invalid_response"){
@@ -446,7 +552,38 @@ async function modify(e,action){
  try{const r=await api("/events/"+encodeURIComponent(e.id)+"/"+action,"POST",{revision:e.revision});notify(action==="delete"?"已删除":"已恢复",action==="delete"?()=>modify(r.event,"restore"):null,action==="delete"?"恢复":"撤销");await refresh();}
  catch(ex){if(failAuth(ex))return;notify(ex.message);if(ex.status===0||ex.status>=500){state.stale=true;enqueueJob({path:"/events/"+encodeURIComponent(e.id)+"/"+action,method:"POST",body:{revision:e.revision},kind:e.event_type,label:(action==="delete"?"删除 · ":"恢复 · ")+eventTitle(e)},ex.message);render();}}
 }
+function ruleRow(r){
+ const title=input("text",r.title,{maxlength:40,required:true}),dose=numeric(r.dose),unit=input("text",r.unit,{maxlength:10,required:true}),tm=input("time",r.time_local,{required:true});
+ const enabled=el("input",{type:"checkbox",id:"rule-"+r.id,checked:r.enabled}),error=err(),save=el("button",{type:"submit",class:"primary"},"保存");
+ const form=el("form",{on:{submit:async e=>{e.preventDefault();error.textContent="";save.disabled=true;try{
+   await api("/reminder-rules/"+r.id,"PUT",{version:r.version,title:title.value,dose:Number(dose.value),unit:unit.value.trim(),time_local:tm.value,enabled:enabled.checked});
+   notify("补剂计划已保存");refresh();
+ }catch(x){if(!failAuth(x)){error.textContent=x.message;save.disabled=false;}}}}},
+  el("div",{class:"rule-grid"},field("名称",title),field("剂量",dose),field("单位",unit),field("每日提醒时间",tm)),
+  row(enabled,el("label",{for:"rule-"+r.id},"启用")),small("修改时间或停用会取消今天及之后尚未发送的旧提醒 · 版本 "+r.version),
+  error,el("div",{class:"form-foot"},save));
+ return el("div",{class:"rule-row"},form);
+}
+function newRuleForm(){
+ const title=input("text","",{maxlength:40,required:true,placeholder:"例：维生素 D（AD）"}),dose=numeric(1),unit=input("text","颗",{maxlength:10,required:true}),tm=input("time","08:00",{required:true});
+ const error=err(),save=el("button",{type:"submit",class:"primary"},"新增计划");
+ const form=el("form",{on:{submit:async e=>{e.preventDefault();error.textContent="";save.disabled=true;try{
+   await api("/reminder-rules","POST",{type:"supplement",title:title.value,dose:Number(dose.value),unit:unit.value.trim(),time_local:tm.value,enabled:true,client_key:newKey()});
+   notify("已新增补剂计划");refresh();
+ }catch(x){if(!failAuth(x)){error.textContent=x.message;save.disabled=false;}}}}},
+  el("div",{class:"rule-grid"},field("名称",title),field("剂量",dose),field("单位",unit),field("每日提醒时间",tm)),error,
+  el("div",{class:"form-foot"},save));
+ return form;
+}
+function reminderRulesCard(){
+ if(role()!=="admin")return null;
+ const rules=state.rules||[];
+ return card(el("h2",{},"补剂提醒计划"),small("仅管理员可配置；计划与每天的服用记录分开保存，同一计划每天最多一条服用记录。"),
+  rules.length?el("div",{class:"rules"},...rules.map(ruleRow)):small("尚未配置补剂计划。"),
+  el("details",{class:"rule-new"},el("summary",{},"新增补剂计划"),newRuleForm()));
+}
 function admin(){
+ if(role()==="admin"&&(state.members===null||state.rules===null))return card(small("正在读取…"));
  const m=state.me,p=m.preferences;const controls=[];const prefError=err();
  const actions=new Set(p.actions);const actionBox=el("div",{class:"options"},...Object.keys(actionNames).map(a=>{const b=button(actionNames[a],()=>{if(actions.has(a))actions.delete(a);else actions.add(a);b.classList.toggle("selected",actions.has(a));});b.classList.toggle("selected",actions.has(a));return b;}));
  const amountField=input("text",p.milk_amounts.join(",")),foods=input("text",p.foods.join("、")),theme=el("input",{type:"checkbox",checked:p.night_theme,id:"night-theme"});
@@ -456,9 +593,10 @@ function admin(){
  if(role()==="admin"){
   const h=input("text",m.household.name,{required:true,maxlength:60}),c=input("text",m.child.name,{required:true,maxlength:60}),b=input("date",m.child.birth_date,{required:true,max:today()}),z=input("text",m.household.timezone,{required:true}),w=input("text",m.household.weather_location,{maxlength:100}),ns=input("time",m.household.night_start),ne=input("time",m.household.night_end),pe=err();
   controls.unshift(card(el("h2",{},"家庭与宝宝"),el("form",{on:{submit:async e=>{e.preventDefault();try{await api("/profile","PUT",{version:m.household.version,household_name:h.value,child_name:c.value,birth_date:b.value,timezone:z.value,weather_location:w.value,night_start:ns.value,night_end:ne.value});notify("已更新家庭配置");refresh();}catch(x){if(!failAuth(x))pe.textContent=x.message;}}}},field("家庭名称",h),field("宝宝显示名",c),field("出生日期",b),field("时区（IANA）",z),field("天气地区（M4 使用）",w),field("夜间窗口开始",ns),field("夜间窗口结束",ne),pe,el("button",{type:"submit",class:"primary full"},"保存家庭配置"))));
+  controls.push(reminderRulesCard());
   controls.push(card(el("h2",{},"账号密码"),small("仅保留管理员与照料者两个账号；密码为 6 位数字。"),...state.members.map(m=>accountRow(m))));
  }
- controls.push(card(el("h2",{},"服务状态"),small("当前 M2：核心记录与离线同步；提醒、病程、天气与 AI 尚未接入。"),button("退出登录",async()=>{if(state.queue.length&&!confirm(`有 ${state.queue.length} 条未同步记录；退出登录将丢弃这些待发送记录。继续？`))return;try{await api("/logout","POST",{});queueSave(localStorage,syncKey(),[]);clearPrivate();login();}catch(e){if(!failAuth(e))notify(e.message);}},"full")));
+ controls.push(card(el("h2",{},"服务状态"),small("当前 M2：核心记录、离线同步、病程、提醒、补剂待办与交接；天气与 AI 尚未接入。"),button("退出登录",async()=>{if(state.queue.length&&!confirm(`有 ${state.queue.length} 条未同步记录；退出登录将丢弃这些待发送记录。继续？`))return;try{await api("/logout","POST",{});queueSave(localStorage,syncKey(),[]);clearPrivate();login();}catch(e){if(!failAuth(e))notify(e.message);}},"full")));
  return el("div",{class:"stack"},...controls);
 }
 function accountRow(m){
